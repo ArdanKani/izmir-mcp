@@ -6,6 +6,8 @@ ve ulaşım ücretleri hakkındaki soruları da yanıtlar.
 
 Yaşar Üniversitesi Gen-AI / Mekatronik Lab, Proje 09.
 
+**İki kullanım şekli:** Claude Desktop'a bağlanan MCP sunucusu (11 araç, 4 prompt) ve ücretsiz çalışan canlı web arayüzü (aşağıda "Web arayüzü" bölümü). İkisi de aynı veri katmanını kullanır.
+
 ## Araçlar (11)
 
 | Araç | Ne yapar | Kaynak |
@@ -152,7 +154,7 @@ claude mcp add izmir-acik-veri --scope user -- node "$(pwd)/build/index.js"
 
 ## Web arayüzü (İzmir Canlı)
 
-Claude Desktop olmadan, tarayıcıdan açılan canlı bir harita: otobüsler, nöbetçi eczaneler, hava kalitesi ve hava durumu, etkinlikler, durak ve yaklaşan otobüsler. Hiçbir yapay zekâ modeli çağırmaz, bu yüzden ücretsizdir; araç düğmeleri doğrudan veri katmanını kullanır.
+Claude Desktop olmadan, tarayıcıdan açılan koyu temalı canlı bir harita. Aynı veri katmanını kullanır, ama **hiçbir yapay zekâ modeli çağırmaz**, bu yüzden ücretsizdir.
 
 ```bash
 npm install && npm run build
@@ -160,13 +162,33 @@ npm run web          # http://localhost:8080
 npm run web:demo     # aynısı + kaynak kapatma düğmeleri (demo için)
 ```
 
-- Sunucu `src/web.ts`, arayüz `public/` altındadır (harita dahil bağımlılıksız, kütüphane yok).
-- MCP araçlarıyla **aynı** önbellek, yeniden deneme, devre kesici ve bayat veri katmanını (`src/kaynak.ts`) kullanır.
-- Her sonucun altında "Nereden geldi?" satırı hangi aracın, hangi kaynaktan, kaç ms'de cevap verdiğini gösterir.
-- Sağ üstteki kaynak paneli `kaynak_durumu` gibi çalışır. `web:demo` modunda her kaynak için **N**ormal, **Ö**nbellek (canlı servis düştü, eski veri gösterilir) ve **K**apalı (hiç veri yok) düğmeleri vardır.
-- Uç noktalar: `/api/otobus?hat=35`, `/api/eczane?yer=Bornova`, `/api/hava?yer=Alsancak`, `/api/etkinlik?gun=7`, `/api/durak?ad=...`, `/api/yaklasan?id=...`, `/api/kaynaklar`.
+**Neler var**
+
+- **Katman sekmeleri:** Otobüs, Rota, Eczane, Hava, Etkinlik, Durak. Her sekme haritada ve yan panelde kendi verisini gösterir.
+- **Komut kutusu:** "Bornova'dan Konak'a nasıl giderim?", "Alsancak'ta nöbetçi eczane", "Alsancak hava durumu", "bu hafta etkinlik", "35 numaralı otobüs" gibi Türkçe cümleler yazılır. Kutu cümleyi **kurallarla** (anahtar kelime ve yer adı eşleştirme) ilgili MCP aracına çevirir. Anlamadığı cümlede uydurmaz, "anlayamadım" der ve örnekler gösterir.
+- **Rota:** `ulasim_rota` aracının aynı hesabını kullanır (metro, İZBAN, tramvay, vapur, otobüs; aktarmalı). Haritada A-B çizgisi, yolculuk adımları, alternatifler ve isteğe bağlı olarak varıştaki hava durumu gösterilir.
+- **Alt kartlar:** otobüs, nöbetçi eczane, hava kalitesi ve etkinlik için tek bakışta özet. Karta tıklayınca ilgili panel açılır.
+- **"Nereden geldi?" satırı:** her sonucun altında hangi MCP aracının, hangi kaynaktan, kaç ms'de cevap verdiğini gösterir.
+- **Kaynak paneli** (sağ üst, "İzmir Canlı · 10/10 kaynak"): `kaynak_durumu` gibi çalışır. Bir kaynak çökerse kartta "Veri yok" veya "eski veri" rozeti görünür, sayfa bozulmaz. `web:demo` modunda her kaynak için **Normal**, **Önbellek** (canlı servis düştü, eski veri gösterilir) ve **Kapalı** (hiç veri yok) düğmeleri vardır.
+- Mobilde de çalışır (sekmeler ikon olur, panel alttan açılır).
+
+**Ücretsiz adım ile ücretli adım**
+
+| | Web arayüzü (bu bölüm) | Claude Desktop / MCP istemcisi |
+|---|---|---|
+| Cümleyi anlayan | Kural tabanlı komut kutusu | Claude (LLM) |
+| Maliyet | Ücretsiz | Model kullanımı ücretli |
+| Veri katmanı | `src/kaynak.ts` (önbellek, yeniden deneme, devre kesici) | Aynı |
+| Ne zaman | Hızlı bakış, demo, internetten herkese açık gösterim | Serbest sorular ("yağmur var mı, vapur mu otobüs mü?") |
+
+Web arayüzü bir MCP istemcisi değildir. Bir LLM'in araçları kendisinin seçip çağırdığı sürüm Claude Desktop'tur (yukarıdaki kurulum).
+
+**Teknik notlar**
+
+- Sunucu `src/web.ts`, arayüz `public/` altındadır (kütüphane yok: harita, komut ayrıştırıcı ve arayüz saf JavaScript).
+- Uç noktalar: `/api/ozet`, `/api/otobus?hat=35`, `/api/eczane?yer=Bornova`, `/api/hava?yer=Alsancak`, `/api/etkinlik?gun=7`, `/api/durak?ad=...`, `/api/yaklasan?id=...`, `/api/rota?q=Bornova'dan Konak'a`, `/api/kaynaklar`.
 - Ortam değişkenleri: `PORT` (8080), `HOST`, `WEB_SIMULASYON=1`. Barındırmada IP başına dakikada 120 istek sınırı vardır.
-- Harita karoları © OpenStreetMap, © CARTO.
+- Harita karoları OpenStreetMap'tendir (anahtar gerekmez); koyu görünüm tarayıcıda renk çevirerek elde edilir. © OpenStreetMap katkıda bulunanlar.
 
 ## Canlı yayına alma (uzak sürüm)
 
@@ -181,7 +203,7 @@ npm run web:demo     # aynısı + kaynak kapatma düğmeleri (demo için)
 
 Repodaki `render.yaml` sunucuyu ve Redis'i birlikte kurar, API anahtarını da kendisi üretir.
 
-1. Repoyu GitHub'a gönderin.
+1. Repoyu GitHub'a gönderin (`https://github.com/ArdanKani/izmir-mcp`).
 2. https://render.com → hesap açın → **New → Blueprint** → repoyu seçin → **Apply**.
 3. Kurulum bitince `izmir-acik-veri-mcp` servisine girin. **Environment** sekmesinden `MCP_API_KEY` değerini kopyalayın, servis adresini (`https://….onrender.com`) not edin.
 4. Kontrol: tarayıcıda `https://….onrender.com/saglik` adresi `{"durum":"ok",…}` dönmeli.
@@ -260,7 +282,7 @@ src/
   onbellek.ts       Redis veya hafıza önbelleği
   veri.ts           gömülü veri: duraklar, istasyonlar, durak arama
   ortak.ts          Türkçe metin, mesafe, İzmir saati
-public/             web arayüzü (index.html, app.js, map.js, app.css)
+public/             web arayüzü (index.html, app.js, komut.js, map.js, app.css)
 data/               eshot.json, ag.json, rayli.json, belgeler.json
 scripts/            gtfs-hazirla, ag-hazirla, belge-hazirla, test, test-http
 render.yaml         Render Blueprint
