@@ -1,0 +1,578 @@
+// Web arayüzü sunucusu: tarayıcıdan açılan canlı İzmir haritası.
+//
+// MCP araçlarıyla AYNI veri katmanını (kaynak.ts: önbellek, yeniden deneme, devre kesici, bayat veri) kullanır;
+// farkı, cevabı Claude için metin değil arayüz için JSON olarak vermesidir. Yapay zekâ modeli gerekmez, ücretsizdir.
+//
+//   GET  /                 arayüz (public/)
+//   GET  /api/ozet         durak ağı + hat listesi + sürüm
+//   GET  /api/otobus?hat=35
+//   GET  /api/eczane?yer=Bornova   (veya enlem=..&boylam=..)
+//   GET  /api/hava?yer=Alsancak
+//   GET  /api/etkinlik?gun=7&kategori=Konser
+//   GET  /api/durak?ad=Fahrettin   (veya enlem/boylam: yakındaki duraklar)
+//   GET  /api/yaklasan?id=10368
+//   GET  /api/rota?nereden=Bornova&nereye=Konak   (canlı, aktarmalı rota; ulasim_rota aracıyla aynı hesap)
+//   GET  /api/kaynaklar    kaynak sağlığı
+//   POST /api/simule       {"kaynak":"eczane","mod":"normal|onbellek|kapali"}  (sadece WEB_SIMULASYON=1 iken)
+//
+// Ortam değişkenleri: PORT (varsayılan 8080), HOST, WEB_SIMULASYON=1 (demoda kaynak kapatma düğmesi)
+
+import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { dirname, extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+import { DUGUMLER, dugumAdi, hatAdi, noktaBul, type Nokta } from "./ag.js";
+import { dkSaat, diziMi, yaklasanOtobusler, type OtobusKonum } from "./canli.js";
+import { rotaCanli } from "./araclar/ulasim.js";
+import { ETKINLIK_API, IZMIR_API, KAYNAKLAR, KaynakHatasi, SIMULE_COKUS, SIMULE_KAPALI, getir, yokla, type KaynakAdi, type Sonuc } from "./kaynak.js";
+import { onbellek } from "./onbellek.js";
+import { aqiYorum, duzMetin, havaKodu, tarihYaz, type Eczane, type Etkinlik, type HavaOlcum, type Tahmin } from "./araclar/sehir.js";
+import { izmirSaati, mesafeM, sadelestir, sayi } from "./ortak.js";
+import { DURAKLAR, GTFS_TARIHI, HATLAR, HAVA_ISTASYONLARI, durak, durakAra, durakHatlariListesi, yakinDuraklar } from "./veri.js";
+
+const KOK = join(dirname(fileURLToPath(import.meta.url)), "..");
+const PUBLIC = join(KOK, "public");
+const SURUM: string = (JSON.parse(readFileSync(join(KOK, "package.json"), "utf8")) as { version: string }).version;
+const PORT = Number(process.env.PORT ?? 8080);
+const HOST = process.env.HOST ?? (process.env.PORT ? "0.0.0.0" : "127.0.0.1"); // barındırmada dışarıya açık, yerelde sadece bu bilgisayar
+const SIMULASYON = process.env.WEB_SIMULASYON === "1";
+const HAVA_KALITE_API = process.env.HAVA_KALITE_API_URL ?? "https://air-quality-api.open-meteo.com/v1/air-quality";
+const HAVA_DURUMU_API = process.env.HAVA_DURUMU_API_URL ?? "https://api.open-meteo.com/v1/forecast";
+const DURAK_BASI_DK = 2; // ulasim.ts ile aynı tahmin: durak başına ~2 dk
+const KONAK = { ad: "İzmir merkez (Konak)", enlem: 38.4189, boylam: 27.1287 };
+
+class Hata extends Error {
+  constructor(
+    public kod: number,
+    mesaj: string,
+  ) {
+    super(mesaj);
+  }
+}
+
+interface KaynakBilgi {
+  kaynak: KaynakAdi;
+  ad: string;
+  /** canlı: az önce alındı (veya taze önbellek). bayat: kaynak çöktü, eski veri gösteriliyor. hata: veri yok. */
+  durum: "canli" | "bayat" | "hata";
+  yasSn: number;
+  not?: string;
+}
+const bilgi = (kaynak: KaynakAdi, r: Sonuc<unknown>): KaynakBilgi => ({ kaynak, ad: KAYNAKLAR[kaynak], durum: r.bayat ? "bayat" : "canli", yasSn: r.yasSn });
+const hataBilgi = (kaynak: KaynakAdi, e: unknown): KaynakBilgi => ({
+  kaynak,
+  ad: KAYNAKLAR[kaynak],
+  durum: "hata",
+  yasSn: 0,
+  not: e instanceof KaynakHatasi ? e.sebep : (e as Error).message,
+});
+
+const sinirla = (n: number, a: number, b: number) => Math.min(b, Math.max(a, Number.isFinite(n) ? n : a));
+const sayiParam = (q: URLSearchParams, ad: string) => {
+  const v = q.get(ad);
+  if (v === null || v.trim() === "") return undefined;
+  const n = Number(v.replace(",", "."));
+  return Number.isFinite(n) ? n : undefined;
+};
+
+/** Yer adını çözer; bulamazsa Türkçe hâl ekini atıp tekrar dener ("konaka" → "konak", "alsancakta" → "alsancak"). */
+function yerCoz(ad: string): Nokta | undefined {
+  const dogrudan = noktaBul(ad);
+  if (dogrudan) return dogrudan;
+  for (const ek of [/['’]?(?:dan|den|tan|ten)$/iu, /['’]?(?:ya|ye)$/iu, /['’]?(?:da|de|ta|te)$/iu, /['’]?(?:nin|nın|nun|nün)$/iu, /['’]?(?:a|e)$/iu]) {
+    const kok = ad.replace(ek, "");
+    if (kok !== ad && kok.length >= 3) {
+      const n = noktaBul(kok);
+      if (n) return n;
+    }
+  }
+  return undefined;
+}
+
+function konumParam(q: URLSearchParams, varsayilan?: Nokta): Nokta | undefined {
+  const enlem = sayiParam(q, "enlem");
+  const boylam = sayiParam(q, "boylam");
+  if (enlem !== undefined && boylam !== undefined) {
+    if (enlem < 35 || enlem > 43 || boylam < 24 || boylam > 31) throw new Hata(400, "Konum Türkiye'nin batısı dışında görünüyor.");
+    return { ad: "Konumun", enlem, boylam };
+  }
+  const yer = q.get("yer")?.trim();
+  if (yer) {
+    const n = yerCoz(yer);
+    if (!n) throw new Hata(404, `"${yer}" yeri bulunamadı. Bir semt, durak veya istasyon adı dene.`);
+    return n;
+  }
+  return varsayilan;
+}
+
+// ---------- Uç noktalar ----------
+
+type Cevap = Record<string, unknown> & { arac: string; kaynaklar?: KaynakBilgi[] };
+
+let ozetOnbellek: string | null = null;
+function ozet(): Cevap {
+  if (!ozetOnbellek) {
+    const hatlar = new Map<string, string>();
+    for (const h of HATLAR) if (!hatlar.has(h.hatNo) || h.yon === 0) hatlar.set(h.hatNo, h.ad);
+    ozetOnbellek = JSON.stringify({
+      duraklar: DURAKLAR.map((d) => [Math.round(d.enlem * 1e4) / 1e4, Math.round(d.boylam * 1e4) / 1e4]),
+      hatlar: [...hatlar].map(([hatNo, ad]) => ({ hatNo, ad })).sort((a, b) => Number(a.hatNo) - Number(b.hatNo) || a.hatNo.localeCompare(b.hatNo)),
+    });
+  }
+  const { duraklar, hatlar } = JSON.parse(ozetOnbellek) as { duraklar: number[][]; hatlar: { hatNo: string; ad: string }[] };
+  return {
+    arac: "gömülü veri",
+    surum: SURUM,
+    gtfs: GTFS_TARIHI,
+    durakSayisi: duraklar.length,
+    hatSayisi: hatlar.length,
+    simulasyon: SIMULASYON,
+    simule: simuleDurumu(),
+    duraklar,
+    hatlar,
+    istasyonlar: HAVA_ISTASYONLARI.map((i) => ({ ad: i.ad, enlem: i.enlem, boylam: i.boylam })),
+  };
+}
+
+async function otobus(q: URLSearchParams): Promise<Cevap> {
+  const hat = (q.get("hat") ?? "").trim();
+  if (!/^\d{1,4}$/.test(hat)) throw new Hata(400, "Hat numarası bir sayı olmalı (ör. 35).");
+  const r = await getir<{ HataMesaj?: string; HatOtobusKonumlari?: OtobusKonum[] }>({
+    kaynak: "otobus",
+    url: `${IZMIR_API}/iztek/hatotobuskonumlari/${hat}`,
+    tazeSn: 30,
+    bayatSn: 600,
+    dogrula: (v) => ((v as { HataMesaj?: string })?.HataMesaj ? (v as { HataMesaj: string }).HataMesaj : null),
+  });
+  const kayitlar = r.veri.HatOtobusKonumlari ?? [];
+  const gorulen = new Set<number>();
+  const otobusler = kayitlar
+    .filter((o) => (gorulen.has(o.OtobusId) ? false : (gorulen.add(o.OtobusId), true)))
+    .map((o) => {
+      const enlem = sayi(o.KoorX);
+      const boylam = sayi(o.KoorY);
+      const yakin = yakinDuraklar(enlem, boylam, 1)[0];
+      return { id: o.OtobusId, yon: o.Yon, enlem, boylam, yakinDurak: yakin?.ad ?? null, yakinMesafe: yakin?.mesafe ?? null };
+    })
+    .filter((o) => Number.isFinite(o.enlem) && Number.isFinite(o.boylam));
+  const guzergah = HATLAR.filter((h) => String(h.hatNo) === hat).map((h) => ({
+    yon: h.yon,
+    ad: h.ad,
+    duraklar: h.duraklar.flatMap((id) => {
+      const d = durak(id);
+      return d ? [{ id: d.id, ad: d.ad, enlem: d.enlem, boylam: d.boylam }] : [];
+    }),
+  }));
+  return { arac: "otobus_konumlari", hat, hatAdi: guzergah[0]?.ad ?? null, otobusler, kayitSayisi: kayitlar.length, guzergah, kaynaklar: [bilgi("otobus", r)] };
+}
+
+async function eczane(q: URLSearchParams): Promise<Cevap> {
+  const adet = sinirla(Number(q.get("adet") ?? 8), 1, 20);
+  const konum = konumParam(q, { ad: KONAK.ad, enlem: KONAK.enlem, boylam: KONAK.boylam });
+  const r = await getir<Eczane[]>({ kaynak: "eczane", url: `${IZMIR_API}/ibb/nobetcieczaneler`, tazeSn: 1800, bayatSn: 12 * 3600, dogrula: diziMi });
+  const liste = r.veri
+    .map((e) => {
+      const enlem = sayi(e.LokasyonX);
+      const boylam = sayi(e.LokasyonY);
+      const konumVar = Number.isFinite(enlem) && Number.isFinite(boylam) && enlem > 0 && boylam > 0;
+      return {
+        ad: (e.Adi ?? "").trim(),
+        telefon: (e.Telefon ?? "").trim(),
+        adres: (e.Adres ?? "").trim(),
+        bolge: (e.Bolge ?? "").trim(),
+        bolgeAciklama: (e.BolgeAciklama ?? "").trim(),
+        enlem: konumVar ? enlem : null,
+        boylam: konumVar ? boylam : null,
+        mesafe: konum && konumVar ? mesafeM(konum.enlem, konum.boylam, enlem, boylam) : null,
+      };
+    })
+    .sort((a, b) => (a.mesafe ?? Infinity) - (b.mesafe ?? Infinity))
+    .slice(0, adet);
+  return { arac: "nobetci_eczaneler", yer: konum?.ad ?? null, konum: konum ?? null, toplam: r.veri.length, eczaneler: liste, kaynaklar: [bilgi("eczane", r)] };
+}
+
+type HavaNokta = { current: { time: string; european_aqi: number | null; pm2_5: number | null; pm10: number | null; nitrogen_dioxide: number | null; ozone: number | null } };
+
+function havaOnerisi(aqi: number | null, t: Tahmin | null): { seviye: "iyi" | "orta" | "kotu"; baslik: string; metin: string } | null {
+  if (aqi === null) return null;
+  const yagis = t ? Math.max(0, ...t.hourly.precipitation_probability.slice(0, 6)) : 0;
+  const derece = t?.current.temperature_2m;
+  const nedenler: string[] = [];
+  if (yagis >= 50) nedenler.push(`önümüzdeki saatlerde yağış ihtimali %${yagis}`);
+  if (derece !== undefined && derece >= 32) nedenler.push(`hava sıcak (${derece}°C)`);
+  if (derece !== undefined && derece <= 3) nedenler.push(`hava soğuk (${derece}°C)`);
+  if (aqi <= 40) {
+    return nedenler.length
+      ? { seviye: "orta", baslik: "Hava temiz ama dikkat", metin: `Hava kalitesi ${aqiYorum(aqi)}, fakat ${nedenler.join(" ve ")}. Dışarıdaki aktiviteni buna göre planla.` }
+      : { seviye: "iyi", baslik: "Dışarı çıkmak için güzel bir an", metin: `Hava kalitesi ${aqiYorum(aqi)}; koşu, bisiklet ve yürüyüş için uygun görünüyor.` };
+  }
+  if (aqi <= 60) return { seviye: "orta", baslik: "Hafif aktiviteler uygun", metin: "Hava kalitesi orta. Hassas gruplar (astım, kalp hastalığı) uzun süre dışarıda kalmamalı; yoğun egzersizi kısa tut." };
+  return { seviye: "kotu", baslik: "Yoğun dış mekân egzersizinden kaçın", metin: `Hava kalitesi ${aqiYorum(aqi)}. Mümkünse yoğun egzersizi içeride yap, hassas grupların dışarı çıkışını azaltması iyi olur.` };
+}
+
+async function hava(q: URLSearchParams): Promise<Cevap> {
+  const konum = konumParam(q, { ad: KONAK.ad, enlem: KONAK.enlem, boylam: KONAK.boylam })!;
+  const enlemler = HAVA_ISTASYONLARI.map((i) => i.enlem.toFixed(4)).join(",");
+  const boylamlar = HAVA_ISTASYONLARI.map((i) => i.boylam.toFixed(4)).join(",");
+  const [model, resmi, durumu] = await Promise.allSettled([
+    getir<unknown>({
+      kaynak: "havaCanli",
+      url: `${HAVA_KALITE_API}?latitude=${enlemler}&longitude=${boylamlar}&current=european_aqi,pm2_5,pm10,nitrogen_dioxide,ozone&timezone=Europe%2FIstanbul`,
+      tazeSn: 900,
+      bayatSn: 6 * 3600,
+    }),
+    getir<HavaOlcum[]>({ kaynak: "hava", url: `${IZMIR_API}/ibb/cevre/havadegerleri/${izmirSaati().tarih}`, tazeSn: 3600, bayatSn: 3 * 24 * 3600, dogrula: diziMi }),
+    getir<Tahmin>({
+      kaynak: "havaDurumu",
+      url:
+        `${HAVA_DURUMU_API}?latitude=${konum.enlem.toFixed(4)}&longitude=${konum.boylam.toFixed(4)}` +
+        `&current=temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,relative_humidity_2m` +
+        `&hourly=temperature_2m,precipitation_probability,weather_code` +
+        `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max` +
+        `&timezone=Europe%2FIstanbul&forecast_days=7`,
+      tazeSn: 900,
+      bayatSn: 6 * 3600,
+    }),
+  ]);
+  const kaynaklar: KaynakBilgi[] = [
+    model.status === "fulfilled" ? bilgi("havaCanli", model.value) : hataBilgi("havaCanli", model.reason),
+    resmi.status === "fulfilled" ? bilgi("hava", resmi.value) : hataBilgi("hava", resmi.reason),
+    durumu.status === "fulfilled" ? bilgi("havaDurumu", durumu.value) : hataBilgi("havaDurumu", durumu.reason),
+  ];
+  if (model.status === "rejected" && resmi.status === "rejected") {
+    throw model.reason instanceof KaynakHatasi ? model.reason : new Hata(503, "Hava kalitesi kaynaklarının ikisi de şu an yanıt vermiyor.");
+  }
+
+  const dizi: (HavaNokta | undefined)[] = model.status === "fulfilled" ? (Array.isArray(model.value.veri) ? (model.value.veri as HavaNokta[]) : [model.value.veri as HavaNokta]) : [];
+  const resmiVeri = resmi.status === "fulfilled" ? resmi.value.veri : [];
+  const istasyonlar = HAVA_ISTASYONLARI.map((ist, i) => {
+    const c = dizi[i]?.current;
+    const olc = resmiVeri.filter((o) => o.BolgeId === ist.bolgeId);
+    const pm10 = olc.find((o) => o.GazAdi === "PM10")?.OlcumDegeri;
+    const resmiPm10 = pm10 ? sayi(pm10) : NaN;
+    return {
+      ad: ist.ad,
+      ilce: ist.ilce,
+      enlem: ist.enlem,
+      boylam: ist.boylam,
+      mesafe: mesafeM(konum.enlem, konum.boylam, ist.enlem, ist.boylam),
+      aqi: c?.european_aqi ?? null,
+      yorum: c?.european_aqi != null ? aqiYorum(c.european_aqi) : null,
+      pm25: c?.pm2_5 ?? null,
+      pm10: c?.pm10 ?? null,
+      no2: c?.nitrogen_dioxide ?? null,
+      o3: c?.ozone ?? null,
+      resmiPm10: Number.isFinite(resmiPm10) ? resmiPm10 : null,
+      zaman: c?.time ?? null,
+    };
+  });
+  const yakin = [...istasyonlar].sort((a, b) => a.mesafe - b.mesafe)[0];
+  const t = durumu.status === "fulfilled" ? durumu.value.veri : null;
+  const havaDurumu = t
+    ? {
+        derece: t.current.temperature_2m,
+        hissedilen: t.current.apparent_temperature,
+        aciklama: havaKodu(t.current.weather_code),
+        kod: t.current.weather_code,
+        ruzgar: t.current.wind_speed_10m,
+        nem: t.current.relative_humidity_2m,
+        enDusuk: t.daily.temperature_2m_min[0],
+        enYuksek: t.daily.temperature_2m_max[0],
+        yagisOlasiligi: t.daily.precipitation_probability_max[0],
+      }
+    : null;
+  return {
+    arac: "hava_kalitesi + hava_durumu",
+    konum,
+    yakinIstasyon: yakin.ad,
+    istasyonlar,
+    havaDurumu,
+    oneri: havaOnerisi(yakin.aqi, t),
+    kaynaklar,
+  };
+}
+
+async function etkinlik(q: URLSearchParams): Promise<Cevap> {
+  const gun = sinirla(Number(q.get("gun") ?? 7), 1, 90);
+  const kategori = q.get("kategori")?.trim() || undefined;
+  const arama = q.get("arama")?.trim() || undefined;
+  const r = await getir<Etkinlik[]>({ kaynak: "etkinlik", url: ETKINLIK_API, tazeSn: 3600, bayatSn: 2 * 24 * 3600, dogrula: diziMi });
+  const bugun = izmirSaati().tarih;
+  const bitisSiniri = new Date(Date.parse(bugun) + gun * 86_400_000).toISOString().slice(0, 10);
+  const aranan = arama ? sadelestir(arama) : "";
+  const liste = r.veri
+    .filter((e) => {
+      const bas = (e.sonrakiSeansBaslangic ?? "").slice(0, 10);
+      const bit = (e.sonrakiSeansBitis ?? e.sonrakiSeansBaslangic ?? "").slice(0, 10);
+      if (!bas || bit < bugun || bas > bitisSiniri) return false;
+      if (kategori && !(e.kategoriler ?? []).some((k) => k.ad === kategori)) return false;
+      if (aranan && !sadelestir(`${e.ad} ${e.kisaAciklama ?? ""} ${e.aciklama ?? ""}`).includes(aranan)) return false;
+      return true;
+    })
+    .sort((a, b) => (a.sonrakiSeansBaslangic ?? "").localeCompare(b.sonrakiSeansBaslangic ?? ""));
+  return {
+    arac: "kultur_sanat_etkinlikleri",
+    gun,
+    toplam: liste.length,
+    etkinlikler: liste.slice(0, 12).map((e) => {
+      const bas = e.sonrakiSeansBaslangic;
+      const bit = e.sonrakiSeansBitis;
+      return {
+        ad: e.ad.trim(),
+        kategoriler: (e.kategoriler ?? []).map((k) => k.ad),
+        tarih: bit && bit.slice(0, 10) !== bas?.slice(0, 10) ? `${tarihYaz(bas)} – ${tarihYaz(bit)}` : tarihYaz(bas),
+        yas: e.yasSiniriAdi,
+        duzenleyen: e.organizator?.ad ?? null,
+        ozet: duzMetin(e.kisaAciklama || e.aciklama, 220),
+      };
+    }),
+    kaynaklar: [bilgi("etkinlik", r)],
+  };
+}
+
+function durakAraEndpoint(q: URLSearchParams): Cevap {
+  const ad = q.get("ad")?.trim();
+  const enlem = sayiParam(q, "enlem");
+  const boylam = sayiParam(q, "boylam");
+  const duraklar =
+    ad
+      ? durakAra(ad, 8).map((d) => ({ id: d.id, ad: d.ad, enlem: d.enlem, boylam: d.boylam, mesafe: null as number | null }))
+      : enlem !== undefined && boylam !== undefined
+        ? yakinDuraklar(enlem, boylam, 6).map((d) => ({ id: d.id, ad: d.ad, enlem: d.enlem, boylam: d.boylam, mesafe: d.mesafe as number | null }))
+        : null;
+  if (!duraklar) throw new Hata(400, "Durak adı veya konum gerekli.");
+  return { arac: "durak_ara", duraklar: duraklar.map((d) => ({ ...d, hatlar: durakHatlariListesi(d.id).slice(0, 14) })) };
+}
+
+async function rota(q: URLSearchParams): Promise<Cevap> {
+  const nereden = q.get("nereden")?.trim();
+  const nereye = q.get("nereye")?.trim();
+  if (!nereden || !nereye) throw new Hata(400, "Nereden ve nereye gerekli (ör. Bornova → Konak).");
+  const A = yerCoz(nereden);
+  const B = yerCoz(nereye);
+  if (!A || !B) throw new Hata(404, `"${!A ? nereden : nereye}" için durak, istasyon veya iskele bulunamadı. Bir semt, durak, metro/İZBAN istasyonu veya iskele adı dene.`);
+  const h = await rotaCanli(A, B);
+  const secenekler = h.gecerli.slice(0, 4).map((c) => ({
+    toplamDk: c.toplamDk,
+    varis: dkSaat(c.varisDk),
+    aktarma: c.rota.bacaklar.length - 1,
+    yurumeBasDk: c.rota.yurumeBasDk,
+    yurumeSonDk: c.rota.yurumeSonDk,
+    aktarmaYurumeDk: c.rota.aktarmaYurumeDk,
+    aktarmaM: c.rota.aktarmaM,
+    bacaklar: c.bacaklar.map((b) => {
+      const i0 = b.hat.dugumler.indexOf(b.binis.i);
+      const i1 = b.hat.dugumler.indexOf(b.inis.i, Math.max(i0, 0));
+      const yol = (i0 >= 0 && i1 >= i0 ? b.hat.dugumler.slice(i0, i1 + 1) : [b.binis.i, b.inis.i]).map((i) => ({ enlem: DUGUMLER[i].enlem, boylam: DUGUMLER[i].boylam }));
+      return {
+        tur: b.hat.tur,
+        hat: hatAdi(b),
+        kod: b.hat.kod,
+        binis: { ad: dugumAdi(b.binis), enlem: b.binis.enlem, boylam: b.binis.boylam },
+        inis: { ad: dugumAdi(b.inis), enlem: b.inis.enlem, boylam: b.inis.boylam },
+        durakSayisi: b.durakSayisi,
+        surusDk: Math.round(b.surus),
+        beklemeDk: Math.round(b.bekleme),
+        binisSaat: dkSaat(b.binisDk),
+        not: b.not,
+        uyari: b.uyari ?? null,
+        yol,
+      };
+    }),
+  }));
+  // Kaynak durumu: rotada kullanılan her tür için (canlı / önbellek / yanıt yok)
+  const kaynakTurleri = new Map<KaynakAdi, string | null>();
+  for (const s of secenekler)
+    for (const b of s.bacaklar) {
+      const k = b.tur as KaynakAdi;
+      if (!kaynakTurleri.has(k) || (b.uyari && !kaynakTurleri.get(k))) kaynakTurleri.set(k, b.uyari);
+    }
+  const kaynaklar: KaynakBilgi[] = [...kaynakTurleri].map(([kaynak, uyari]) => {
+    if (!uyari) return { kaynak, ad: KAYNAKLAR[kaynak], durum: "canli", yasSn: 0 };
+    const dk = /(\d+) dakika önce/.exec(uyari);
+    return dk ? { kaynak, ad: KAYNAKLAR[kaynak], durum: "bayat", yasSn: Number(dk[1]) * 60 } : { kaynak, ad: KAYNAKLAR[kaynak], durum: "hata", yasSn: 0, not: "tahmini bekleme süresi kullanıldı" };
+  });
+  return {
+    arac: "ulasim_rota",
+    nereden: A,
+    nereye: B,
+    rotaSaati: h.saat,
+    secenekler,
+    kullanilamayan: h.kullanilamayan,
+    uyarilar: h.uyarilar,
+    kaynaklar,
+  };
+}
+
+async function yaklasan(q: URLSearchParams): Promise<Cevap> {
+  const id = Number(q.get("id"));
+  if (!Number.isInteger(id) || id <= 0) throw new Hata(400, "Geçerli bir durak numarası gerekli.");
+  const d = durak(id);
+  if (!d) throw new Hata(404, "Bu numarada bir durak bulunamadı.");
+  const r = await yaklasanOtobusler(id);
+  const otobusler = r.veri
+    .map((o) => ({
+      hat: String(o.HatNumarasi),
+      hatAdi: o.HatAdi,
+      yon: o.HattinYonu,
+      kalanDurak: o.KalanDurakSayisi,
+      dk: o.KalanDurakSayisi * DURAK_BASI_DK,
+      otobusId: o.OtobusId,
+      engelli: !!o.EngelliMi,
+      bisiklet: !!o.BisikletAparatliMi,
+    }))
+    .sort((a, b) => a.kalanDurak - b.kalanDurak);
+  return { arac: "duraga_yaklasan_otobusler", durak: { id: d.id, ad: d.ad, enlem: d.enlem, boylam: d.boylam, hatlar: durakHatlariListesi(d.id) }, otobusler, kaynaklar: [bilgi("otobus", r)] };
+}
+
+async function kaynaklar(): Promise<Cevap> {
+  const liste: { kod: KaynakAdi; url: string }[] = [
+    { kod: "otobus", url: `${IZMIR_API}/iztek/hatotobuskonumlari/35` },
+    { kod: "metro", url: `${IZMIR_API}/metro/sefersaatleri` },
+    { kod: "tramvay", url: `${IZMIR_API}/tramvay/seferler/1` },
+    { kod: "izban", url: `${IZMIR_API}/izban/istasyonlar` },
+    { kod: "vapur", url: `${IZMIR_API}/izdeniz/iskeleler` },
+    { kod: "eczane", url: `${IZMIR_API}/ibb/nobetcieczaneler` },
+    { kod: "hava", url: `${IZMIR_API}/ibb/cevre/havadegerleri/${izmirSaati().tarih}` },
+    { kod: "havaCanli", url: `${HAVA_KALITE_API}?latitude=38.42&longitude=27.14&current=european_aqi` },
+    { kod: "havaDurumu", url: `${HAVA_DURUMU_API}?latitude=38.42&longitude=27.14&current=temperature_2m` },
+    { kod: "etkinlik", url: ETKINLIK_API },
+  ];
+  const sonuc = await Promise.all(liste.map(async (k) => ({ kod: k.kod, ...(await yokla(k.kod, k.url)), simule: SIMULE_KAPALI.has(k.kod) ? "kapali" : SIMULE_COKUS.has(k.kod) ? "onbellek" : "normal" })));
+  return { arac: "kaynak_durumu", kaynak: sonuc, onbellek: (await onbellek()).tur, simulasyon: SIMULASYON };
+}
+
+function simuleDurumu(): Record<string, "kapali" | "onbellek"> {
+  return { ...Object.fromEntries([...SIMULE_COKUS].map((k) => [k, "onbellek"])), ...Object.fromEntries([...SIMULE_KAPALI].map((k) => [k, "kapali"])) } as Record<string, "kapali" | "onbellek">;
+}
+
+async function simule(govde: unknown): Promise<Cevap> {
+  if (!SIMULASYON) throw new Hata(403, "Simülasyon kapalı. Sunucuyu WEB_SIMULASYON=1 ile başlat (npm run web:demo).");
+  const { kaynak, mod } = (govde ?? {}) as { kaynak?: string; mod?: string };
+  if (kaynak === "hepsi" && mod === "normal") {
+    SIMULE_KAPALI.clear();
+    SIMULE_COKUS.clear();
+    return { arac: "simulasyon", simule: simuleDurumu() };
+  }
+  if (!kaynak || !(kaynak in KAYNAKLAR)) throw new Hata(400, `Bilinmeyen kaynak. Geçerliler: ${Object.keys(KAYNAKLAR).join(", ")}`);
+  if (mod !== "normal" && mod !== "onbellek" && mod !== "kapali") throw new Hata(400, "mod: normal, onbellek veya kapali olmalı.");
+  SIMULE_KAPALI.delete(kaynak);
+  SIMULE_COKUS.delete(kaynak);
+  if (mod === "kapali") SIMULE_KAPALI.add(kaynak);
+  if (mod === "onbellek") SIMULE_COKUS.add(kaynak);
+  return { arac: "simulasyon", simule: simuleDurumu() };
+}
+
+// ---------- HTTP ----------
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+};
+
+function json(res: ServerResponse, kod: number, govde: unknown) {
+  res.writeHead(kod, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+  res.end(JSON.stringify(govde));
+}
+
+// Barındırmada dış servisleri yormamak için basit hız sınırı: IP başına dakikada 120 istek.
+const sayac = new Map<string, { n: number; bitis: number }>();
+function hizSiniri(req: IncomingMessage): boolean {
+  const ip = String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "?").split(",")[0].trim();
+  const simdi = Date.now();
+  const k = sayac.get(ip);
+  if (!k || k.bitis < simdi) {
+    if (sayac.size > 5000) sayac.clear();
+    sayac.set(ip, { n: 1, bitis: simdi + 60_000 });
+    return true;
+  }
+  return ++k.n <= 120;
+}
+
+async function govdeOku(req: IncomingMessage): Promise<unknown> {
+  let s = "";
+  for await (const parca of req) {
+    s += parca;
+    if (s.length > 10_000) throw new Hata(413, "İstek çok büyük.");
+  }
+  try {
+    return s ? JSON.parse(s) : {};
+  } catch {
+    throw new Hata(400, "Geçersiz JSON.");
+  }
+}
+
+async function api(req: IncomingMessage, res: ServerResponse, yol: string, q: URLSearchParams) {
+  const t = Date.now();
+  try {
+    let c: Cevap;
+    if (req.method === "POST" && yol === "/api/simule") c = await simule(await govdeOku(req));
+    else if (req.method !== "GET") throw new Hata(405, "Sadece GET desteklenir.");
+    else if (yol === "/api/ozet") c = ozet();
+    else if (yol === "/api/otobus") c = await otobus(q);
+    else if (yol === "/api/eczane") c = await eczane(q);
+    else if (yol === "/api/hava") c = await hava(q);
+    else if (yol === "/api/etkinlik") c = await etkinlik(q);
+    else if (yol === "/api/durak") c = durakAraEndpoint(q);
+    else if (yol === "/api/yaklasan") c = await yaklasan(q);
+    else if (yol === "/api/rota") c = await rota(q);
+    else if (yol === "/api/kaynaklar") c = await kaynaklar();
+    else throw new Hata(404, "Böyle bir uç nokta yok.");
+    json(res, 200, { ok: true, sureMs: Date.now() - t, saat: izmirSaati().saat, ...c });
+  } catch (e) {
+    if (e instanceof Hata) return json(res, e.kod, { ok: false, hata: e.message });
+    if (e instanceof KaynakHatasi) {
+      // Veri servisi çökmüş ve önbellekte de yok: arayüz bunu "kaynak çöktü" kartı olarak gösterir.
+      return json(res, 503, { ok: false, hata: `${e.message} Önbellekte de kullanılabilir veri yok.`, kaynak: e.kaynak, kaynakAdi: KAYNAKLAR[e.kaynak], sureMs: Date.now() - t });
+    }
+    console.error("Beklenmeyen hata:", e);
+    json(res, 500, { ok: false, hata: "Beklenmeyen bir hata oluştu." });
+  }
+}
+
+async function statik(res: ServerResponse, pathname: string) {
+  let yol: string;
+  try {
+    yol = decodeURIComponent(pathname);
+  } catch {
+    res.writeHead(400).end();
+    return;
+  }
+  if (yol.endsWith("/")) yol += "index.html";
+  const tam = normalize(join(PUBLIC, yol));
+  if (!tam.startsWith(PUBLIC)) {
+    res.writeHead(403).end();
+    return;
+  }
+  try {
+    const dosya = await readFile(tam);
+    res.writeHead(200, { "content-type": MIME[extname(tam)] ?? "application/octet-stream", "cache-control": "no-cache" });
+    res.end(dosya);
+  } catch {
+    res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("Bulunamadı");
+  }
+}
+
+const sunucu = createServer((req, res) => {
+  const url = new URL(req.url ?? "/", "http://yerel");
+  if (url.pathname === "/saglik") return json(res, 200, { durum: "ok", surum: SURUM });
+  if (url.pathname.startsWith("/api/")) {
+    if (!hizSiniri(req)) return json(res, 429, { ok: false, hata: "Çok fazla istek; bir dakika sonra tekrar dene." });
+    void api(req, res, url.pathname, url.searchParams);
+    return;
+  }
+  void statik(res, url.pathname);
+});
+
+await onbellek();
+sunucu.listen(PORT, HOST, () => {
+  console.error(`İzmir canlı arayüz: http://localhost:${PORT}${SIMULASYON ? "  (simülasyon düğmesi açık)" : ""}`);
+});
