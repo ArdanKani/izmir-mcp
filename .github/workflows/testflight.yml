@@ -51,13 +51,9 @@ jobs:
         run: |
           # Başlık satırları olmadan yapıştırılmışsa ekle
           if grep -q "BEGIN PRIVATE KEY" <<<"$ASC_KEY_P8"; then
-            printf '%s
-' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+            printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
           else
-            printf -- '-----BEGIN PRIVATE KEY-----
-%s
------END PRIVATE KEY-----
-' "$(tr -d ' ' <<<"$ASC_KEY_P8")" > "$RUNNER_TEMP/AuthKey.p8"
+            { echo "-----BEGIN PRIVATE KEY-----"; tr -d ' \r' <<<"$ASC_KEY_P8"; echo "-----END PRIVATE KEY-----"; } > "$RUNNER_TEMP/AuthKey.p8"
           fi
           echo "ASC_KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
 
