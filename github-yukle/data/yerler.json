@@ -1,0 +1,28 @@
+{
+  "kaynak": "© OpenStreetMap katkıda bulunanlar (Nominatim, 2026-12-03). Durak/istasyon adı olarak zaten bulunan yerler (ör. Ege Üniversitesi metro, DEÜ Hastanesi tramvay) burada yok.",
+  "yerler": [
+    { "ad": "Yaşar Üniversitesi", "tur": "üniversite", "esAdlar": ["yasar universitesi", "yasar uni", "yasar universite"], "enlem": 38.45444, "boylam": 27.20245 },
+    { "ad": "Dokuz Eylül Üniversitesi Tınaztepe Yerleşkesi", "tur": "üniversite", "esAdlar": ["tinaztepe yerleskesi", "tinaztepe kampusu", "deu tinaztepe", "dokuz eylul universitesi", "dokuz eylul tinaztepe"], "enlem": 38.37175, "boylam": 27.19890 },
+    { "ad": "İzmir Ekonomi Üniversitesi", "tur": "üniversite", "esAdlar": ["izmir ekonomi universitesi", "ekonomi universitesi", "ieu"], "enlem": 38.38846, "boylam": 27.04460 },
+    { "ad": "İzmir Yüksek Teknoloji Enstitüsü", "tur": "üniversite", "esAdlar": ["izmir yuksek teknoloji enstitusu", "iyte", "yuksek teknoloji"], "enlem": 38.32266, "boylam": 26.63773 },
+    { "ad": "İzmir Kâtip Çelebi Üniversitesi", "tur": "üniversite", "esAdlar": ["katip celebi universitesi", "izmir katip celebi universitesi", "ikcu", "katip celebi"], "enlem": 38.51235, "boylam": 27.03130 },
+    { "ad": "MaviBahçe AVM", "tur": "AVM", "esAdlar": ["mavibahce", "mavi bahce", "mavibahce avm"], "enlem": 38.47356, "boylam": 27.07432 },
+    { "ad": "Hilltown Karşıyaka AVM", "tur": "AVM", "esAdlar": ["hilltown", "hilltown avm", "hilltown karsiyaka"], "enlem": 38.47878, "boylam": 27.07421 },
+    { "ad": "Forum Bornova AVM", "tur": "AVM", "esAdlar": ["forum bornova", "forum bornova avm", "forum avm"], "enlem": 38.45084, "boylam": 27.21140 },
+    { "ad": "Point Bornova AVM", "tur": "AVM", "esAdlar": ["point bornova", "point bornova avm"], "enlem": 38.43079, "boylam": 27.21021 },
+    { "ad": "İzmir Optimum AVM", "tur": "AVM", "esAdlar": ["optimum", "optimum avm", "izmir optimum"], "enlem": 38.33786, "boylam": 27.13482 },
+    { "ad": "Agora AVM", "tur": "AVM", "esAdlar": ["agora", "agora avm"], "enlem": 38.39498, "boylam": 27.05248 },
+    { "ad": "İstinyePark İzmir", "tur": "AVM", "esAdlar": ["istinyepark", "istinye park", "istinyepark izmir"], "enlem": 38.39983, "boylam": 27.06823 },
+    { "ad": "Konak Pier", "tur": "AVM", "esAdlar": ["konak pier", "pier"], "enlem": 38.42278, "boylam": 27.12958 },
+    { "ad": "Folkart Towers", "tur": "simge yapı", "esAdlar": ["folkart towers", "folkart"], "enlem": 38.45430, "boylam": 27.17664 },
+    { "ad": "Ege Üniversitesi Hastanesi", "tur": "hastane", "esAdlar": ["ege universitesi hastanesi", "ege hastanesi", "ege tip"], "enlem": 38.45560, "boylam": 27.21042 },
+    { "ad": "Bayraklı Şehir Hastanesi", "tur": "hastane", "esAdlar": ["bayrakli sehir hastanesi", "sehir hastanesi"], "enlem": 38.48483, "boylam": 27.17804 },
+    { "ad": "Tepecik Eğitim ve Araştırma Hastanesi", "tur": "hastane", "esAdlar": ["tepecik hastanesi", "tepecik egitim ve arastirma hastanesi"], "enlem": 38.42288, "boylam": 27.16592 },
+    { "ad": "Saat Kulesi", "tur": "simge yapı", "esAdlar": ["saat kulesi", "konak saat kulesi"], "enlem": 38.41886, "boylam": 27.12870 },
+    { "ad": "Kemeraltı Çarşısı", "tur": "çarşı", "esAdlar": ["kemeralti", "kemeralti carsisi"], "enlem": 38.41874, "boylam": 27.13075 },
+    { "ad": "Kızlarağası Hanı", "tur": "simge yapı", "esAdlar": ["kizlaragasi hani", "kizlaragasi"], "enlem": 38.42123, "boylam": 27.13326 },
+    { "ad": "Kültürpark", "tur": "park", "esAdlar": ["kulturpark", "kultur park", "izmir fuari"], "enlem": 38.42789, "boylam": 27.14553 },
+    { "ad": "Tarihi Asansör", "tur": "simge yapı", "esAdlar": ["tarihi asansor", "asansor"], "enlem": 38.40863, "boylam": 27.11748 },
+    { "ad": "Gürsel Aksel Stadyumu", "tur": "stadyum", "esAdlar": ["gursel aksel stadyumu", "gursel aksel", "goztepe stadyumu"], "enlem": 38.39677, "boylam": 27.07641 }
+  ]
+}
