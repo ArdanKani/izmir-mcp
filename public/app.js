@@ -3,7 +3,7 @@
 
 import { Harita, cizgiKatmani, noktaKatmani } from "./map.js";
 import { ORNEKLER, komutAnla } from "./komut.js";
-import { OSM_TELIF, kutuDegeri, kutuyaYaz, oneriBagla, oneriKodu, satirHtml, yerAra, yerGoster } from "./oneri.js";
+import { API, OSM_TELIF, kutuDegeri, kutuyaYaz, oneriBagla, oneriKodu, satirHtml, yerAra, yerGoster } from "./oneri.js";
 
 const $ = (s, k = document) => k.querySelector(s);
 const $$ = (s, k = document) => [...k.querySelectorAll(s)];
@@ -32,14 +32,14 @@ async function api(yol, params = {}, secenek = {}) {
   const url = `/api/${yol}${qs ? "?" + qs : ""}`;
   const t = performance.now();
   try {
-    const r = await fetch(url, { cache: "no-store", ...secenek });
+    const r = await fetch(API + url, { cache: "no-store", ...secenek });
     const j = await r.json();
     j._url = url;
     j._ms = Math.round(performance.now() - t);
     if (j.saat) $("#saat").textContent = j.saat;
     return j;
   } catch {
-    return { ok: false, ag: true, hata: "Arayüz sunucusuna ulaşılamadı. Terminalde npm run web çalışıyor mu?", _url: url };
+    return { ok: false, ag: true, hata: API ? "Sunucuya ulaşılamadı. İnternet bağlantını kontrol edip tekrar dene." : "Arayüz sunucusuna ulaşılamadı. Terminalde npm run web çalışıyor mu?", _url: url };
   }
 }
 

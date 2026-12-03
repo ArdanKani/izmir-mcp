@@ -7,6 +7,9 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const SIMGE = { yer: "⭐", metro: "🚇", izban: "🚆", tramvay: "🚊", vapur: "⛴️", otobus: "🚏", osm: "📍" };
 const KOD = /\s*@\s*-?\d{1,2}\.\d+,\s*-?\d{1,3}\.\d+$/;
 
+/** API sunucusu: web'de aynı adres (""), iOS uygulamasında ios-hazirla.mjs'in yazdığı window.IZMIR_API */
+export const API = globalThis.IZMIR_API ?? "";
+
 /** "Ad @ 38.4,27.1" → "Ad" (kutuda ve başlıklarda göstermek için) */
 export const yerGoster = (s) => String(s ?? "").replace(KOD, "");
 /** Kutunun değeri: seçilmiş bir öneri varsa koordinatlı kod, yoksa yazılan metin */
@@ -21,7 +24,7 @@ export function kutuyaYaz(input, deger) {
 }
 
 export async function yerAra(q, sinyal) {
-  const r = await fetch(`/api/yer-ara?${new URLSearchParams({ q })}`, { signal: sinyal });
+  const r = await fetch(`${API}/api/yer-ara?${new URLSearchParams({ q })}`, { signal: sinyal });
   const j = await r.json();
   return { oneriler: [...(j.yerel ?? []), ...(j.osm ?? [])], osmVar: (j.osm ?? []).length > 0, photon: j.kaynaklar?.[0] };
 }

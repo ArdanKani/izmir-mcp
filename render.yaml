@@ -17,6 +17,21 @@ services:
           name: izmir-acik-veri-redis
           property: connectionString
 
+  # Web arayüzü (İzmir Canlı haritası). iOS uygulaması da veriyi buradan çeker: adresi GitHub'da IZMIR_WEB_URL değişkenine yazın.
+  - type: web
+    name: izmir-canli-web
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerCommand: node build/web.js
+    healthCheckPath: /saglik
+    envVars:
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: izmir-acik-veri-redis
+          property: connectionString
+
   - type: keyvalue
     name: izmir-acik-veri-redis
     plan: free
