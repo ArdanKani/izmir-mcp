@@ -27,7 +27,7 @@ jobs:
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
       ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Ayarları kontrol et
         run: |
@@ -36,9 +36,9 @@ jobs:
           if [ -n "$eksik" ]; then echo "::error::Eksik ayar:$eksik (workflow dosyasının başındaki açıklamaya bakın)"; exit 1; fi
           xcodebuild -version
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Arayüzü hazırla
