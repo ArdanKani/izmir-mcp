@@ -15,5 +15,8 @@ const yol = "www-ios/index.html";
 const html = readFileSync(yol, "utf8");
 const etiket = `<script>window.IZMIR_API = ${JSON.stringify(url)};</script>\n`;
 if (!html.includes('<script type="module"')) throw new Error("index.html içinde modül betiği bulunamadı.");
-writeFileSync(yol, html.replace('<script type="module"', etiket + '<script type="module"'));
+// Uygulamada sayfa yakınlaştırılmasın (kutulara dokununca iOS'un yakınlaştırıp sağa sola kaydırmasını da önler)
+const sabit = html.replace(/<meta name="viewport"[^>]*>/, '<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">');
+if (sabit === html) throw new Error("index.html içinde viewport etiketi bulunamadı.");
+writeFileSync(yol, sabit.replace('<script type="module"', etiket + '<script type="module"'));
 console.error(`www-ios hazır, API: ${url}`);
