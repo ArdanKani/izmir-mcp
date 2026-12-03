@@ -1,0 +1,94 @@
+# iOS uygulamasını macOS'ta derleyip TestFlight'a yükler. Actions → "iOS TestFlight" → Run workflow.
+#
+# Gerekenler (Settings → Secrets and variables → Actions):
+#   Variables: IZMIR_WEB_URL      web sunucusunun adresi, ör. https://izmir-canli-web.onrender.com
+#              APPLE_TEAM_ID      developer.apple.com → Membership → Team ID (10 karakter)
+#   Secrets:   ASC_KEY_ID         App Store Connect API anahtarının Key ID'si
+#              ASC_ISSUER_ID      App Store Connect → Users and Access → Integrations → Issuer ID
+#              ASC_KEY_P8         indirilen AuthKey_XXXX.p8 dosyasının tüm içeriği
+# Anahtarın rolü "Admin" olmalı (Xcode dağıtım sertifikasını kendisi oluşturur).
+name: iOS TestFlight
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+jobs:
+  testflight:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      IZMIR_WEB_URL: ${{ vars.IZMIR_WEB_URL }}
+      TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ayarları kontrol et
+        run: |
+          eksik=""
+          for d in IZMIR_WEB_URL TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do [ -z "${!d}" ] && eksik="$eksik $d"; done
+          if [ -n "$eksik" ]; then echo "::error::Eksik ayar:$eksik (workflow dosyasının başındaki açıklamaya bakın)"; exit 1; fi
+          xcodebuild -version
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Arayüzü hazırla
+        run: |
+          npm ci
+          node scripts/ios-hazirla.mjs
+          npx cap sync ios
+
+      - name: API anahtarını yaz
+        run: |
+          # Başlık satırları olmadan yapıştırılmışsa ekle
+          if grep -q "BEGIN PRIVATE KEY" <<<"$ASC_KEY_P8"; then
+            printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          else
+            { echo "-----BEGIN PRIVATE KEY-----"; tr -d ' \r' <<<"$ASC_KEY_P8"; echo "-----END PRIVATE KEY-----"; } > "$RUNNER_TEMP/AuthKey.p8"
+          fi
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+
+      - name: Arşivle
+        run: |
+          xcodebuild archive \
+            -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination generic/platform=iOS \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}"
+
+      - name: TestFlight'a yükle
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          echo "Yüklendi: build ${{ github.run_number }}. App Store Connect → TestFlight'ta işlenmesi 5-15 dk sürer." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Anahtarı sil
+        if: always()
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8"

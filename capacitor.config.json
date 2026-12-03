@@ -1,0 +1,10 @@
+{
+  "appId": "com.ardankani.izmircanli",
+  "appName": "İzmir Canlı",
+  "webDir": "www-ios",
+  "backgroundColor": "#0d1920",
+  "ios": {
+    "contentInset": "never",
+    "scheme": "IzmirCanli"
+  }
+}

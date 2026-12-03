@@ -611,6 +611,8 @@ const sunucu = createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://yerel");
   if (url.pathname === "/saglik") return json(res, 200, { durum: "ok", surum: SURUM });
   if (url.pathname.startsWith("/api/")) {
+    // iOS uygulaması (Capacitor) arayüzü kendi içinden açar ve API'yi bu sunucudan ister.
+    if (req.headers.origin === "capacitor://localhost") res.setHeader("access-control-allow-origin", "capacitor://localhost");
     if (!hizSiniri(req)) return json(res, 429, { ok: false, hata: "Çok fazla istek; bir dakika sonra tekrar dene." });
     void api(req, res, url.pathname, url.searchParams);
     return;
