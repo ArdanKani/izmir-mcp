@@ -4,7 +4,7 @@
 "Bornova'dan Konak'a şu an nasıl giderim?" sorusunu canlı veriyle cevaplar; nöbetçi eczane, hava durumu, hava kalitesi, belediye etkinlikleri
 ve ulaşım ücretleri hakkındaki soruları da yanıtlar.
 
-Yaşar Üniversitesi Gen-AI / Mekatronik Lab, Proje 09.
+Yaşar Üniversitesi Gen AI Lab, Proje 09.
 
 **İki kullanım şekli:** Claude Desktop'a bağlanan MCP sunucusu (11 araç, 4 prompt) ve ücretsiz çalışan canlı web arayüzü (aşağıda "Web arayüzü" bölümü). İkisi de aynı veri katmanını kullanır.
 
@@ -14,7 +14,7 @@ Yaşar Üniversitesi Gen-AI / Mekatronik Lab, Proje 09.
 |---|---|---|
 | `ulasim_rota` | İki yer arası **aktarmalı** rota: otobüs + metro + İZBAN + tramvay + vapur. Her bacakta canlı bilgi (yaklaşan otobüs, sıradaki vapur/İZBAN, iptaller, sefer sıklığı), varış saati | Gömülü ağ + canlı API'ler |
 | `toplu_tasima_seferleri` | Metro ve tramvay sefer sıklığı, İZBAN ve vapur kalkış saatleri, iptal edilen vapur seferleri | `metro/`, `tramvay/`, `izban/`, `izdeniz/` |
-| `durak_ara` | Ada göre durak arar; durak no, konum, geçen hatlar | ESHOT GTFS (gömülü) |
+| `durak_ara` | Ada göre durak arar; durak no, konum, geçen hatlar. Ad bir yerse (ör. "Yaşar Üniversitesi") en yakın durakları ve metro/İZBAN/tramvay/iskeleyi verir | ESHOT GTFS + bilinen yerler (gömülü) |
 | `duraga_yaklasan_otobusler` | Bir durağa şu an yaklaşan otobüsler | `iztek/duragayaklasanotobusler/{durak}` |
 | `otobus_konumlari` | Bir hattaki bütün otobüslerin konumu + en yakın durak | `iztek/hatotobuskonumlari/{hat}` |
 | `nobetci_eczaneler` | Bir yere en yakın nöbetçi eczaneler (adres, telefon, mesafe) | `ibb/nobetcieczaneler` |
@@ -48,7 +48,7 @@ Gerçek hayatta da sık oluyor: İzmir API'si ara ara 10-20 sn yanıt vermiyor.
 ## Rota nasıl bulunuyor?
 
 ```
-yer adı ──▶ koordinat (istasyon / iskele / durak adı)
+yer adı ──▶ koordinat (istasyon / iskele / durak / bilinen yer adı)
                  │
                  ▼
   700 m içindeki tüm duraklar, istasyonlar, iskeleler (yürüme süresiyle)
@@ -165,11 +165,13 @@ npm run web:demo     # aynısı + kaynak kapatma düğmeleri (demo için)
 **Neler var**
 
 - **Katman sekmeleri:** Otobüs, Rota, Eczane, Hava, Etkinlik, Durak. Her sekme haritada ve yan panelde kendi verisini gösterir.
-- **Komut kutusu:** "Bornova'dan Konak'a nasıl giderim?", "Alsancak'ta nöbetçi eczane", "Alsancak hava durumu", "bu hafta etkinlik", "35 numaralı otobüs" gibi Türkçe cümleler yazılır. Kutu cümleyi **kurallarla** (anahtar kelime ve yer adı eşleştirme) ilgili MCP aracına çevirir. Anlamadığı cümlede uydurmaz, "anlayamadım" der ve örnekler gösterir.
-- **Rota:** `ulasim_rota` aracının aynı hesabını kullanır (metro, İZBAN, tramvay, vapur, otobüs; aktarmalı). Haritada A-B çizgisi, yolculuk adımları, alternatifler ve isteğe bağlı olarak varıştaki hava durumu gösterilir.
+- **Komut kutusu:** "Bornova'dan Konak'a nasıl giderim?", "Alsancak'ta nöbetçi eczane", "Alsancak hava durumu", "bu hafta etkinlik", "35 numaralı otobüs" gibi Türkçe cümleler yazılır. Kutu cümleyi **kurallarla** (anahtar kelime ve yer adı eşleştirme) ilgili MCP aracına çevirir. Anlamadığı cümlede uydurmaz, "anlayamadım" der ve örnekler gösterir. Kutunun yanındaki mikrofon düğmesiyle soru sesle de sorulabilir (tarayıcının ses tanıması kullanılır; Chrome, Edge ve Safari'de çalışır, Chrome'da internet gerekir).
+- **Rota:** `ulasim_rota` aracının aynı hesabını kullanır (metro, İZBAN, tramvay, vapur, otobüs; aktarmalı). Haritada A-B çizgisi, yolculuk adımları, alternatifler ve isteğe bağlı olarak varıştaki hava durumu gösterilir. "Yaşar Üniversitesi'ne nasıl giderim?" gibi başlangıcı olmayan sorularda tahmin etmez, "Nereden çıkıyorsun?" diye sorar ve konumu kullanmayı önerir.
+- **Yazarken yer önerileri:** Rota, eczane, hava ve durak kutularına yazmaya başlayınca "bunu mu demek istediniz?" listesi açılır (ok tuşları ve Enter ile de seçilir). Öneriler önce gömülü veriden (durak, istasyon, bilinen yerler), sonra [Photon](https://photon.komoot.io) üzerinden OpenStreetMap'ten gelir; kafe, okul, sokak gibi her yer aranabilir. Seçilen yerin koordinatı doğrudan kullanılır. Yazılan ad bulunamazsa sonuç alanında seçenekler gösterilir. Photon anahtar istemez; çökerse yalnızca gömülü öneriler gösterilir (kaynak panelinde "Photon yer arama").
+- **Bilinen yerler ve yakın istasyon:** Durak verisinde adı geçmeyen üniversite, AVM ve hastaneler (Yaşar Üniversitesi, MaviBahçe, Forum Bornova, Bayraklı Şehir Hastanesi...) `data/yerler.json` dosyasındadır (koordinatlar OpenStreetMap'ten). "Mavibahçe'ye yakın metro durağı" gibi sorularda en yakın metro, İZBAN, tramvay ve iskele mesafesiyle gösterilir; istenen tür yakında yoksa bunu açıkça söyler ve yürüme mesafesindeki seçenekleri önerir.
 - **Alt kartlar:** otobüs, nöbetçi eczane, hava kalitesi ve etkinlik için tek bakışta özet. Karta tıklayınca ilgili panel açılır.
 - **"Nereden geldi?" satırı:** her sonucun altında hangi MCP aracının, hangi kaynaktan, kaç ms'de cevap verdiğini gösterir.
-- **Kaynak paneli** (sağ üst, "İzmir Canlı · 10/10 kaynak"): `kaynak_durumu` gibi çalışır. Bir kaynak çökerse kartta "Veri yok" veya "eski veri" rozeti görünür, sayfa bozulmaz. `web:demo` modunda her kaynak için **Normal**, **Önbellek** (canlı servis düştü, eski veri gösterilir) ve **Kapalı** (hiç veri yok) düğmeleri vardır.
+- **Kaynak paneli** (sağ üst, "İzmir Canlı · 11/11 kaynak"; 10 veri kaynağı + Photon yer arama): `kaynak_durumu` gibi çalışır. Bir kaynak çökerse kartta "Veri yok" veya "eski veri" rozeti görünür, sayfa bozulmaz. `web:demo` modunda her kaynak için **Normal**, **Önbellek** (canlı servis düştü, eski veri gösterilir) ve **Kapalı** (hiç veri yok) düğmeleri vardır.
 - Mobilde de çalışır (sekmeler ikon olur, panel alttan açılır).
 
 **Ücretsiz adım ile ücretli adım**
@@ -186,9 +188,13 @@ Web arayüzü bir MCP istemcisi değildir. Bir LLM'in araçları kendisinin seç
 **Teknik notlar**
 
 - Sunucu `src/web.ts`, arayüz `public/` altındadır (kütüphane yok: harita, komut ayrıştırıcı ve arayüz saf JavaScript).
-- Uç noktalar: `/api/ozet`, `/api/otobus?hat=35`, `/api/eczane?yer=Bornova`, `/api/hava?yer=Alsancak`, `/api/etkinlik?gun=7`, `/api/durak?ad=...`, `/api/yaklasan?id=...`, `/api/rota?q=Bornova'dan Konak'a`, `/api/kaynaklar`.
-- Ortam değişkenleri: `PORT` (8080), `HOST`, `WEB_SIMULASYON=1`. Barındırmada IP başına dakikada 120 istek sınırı vardır.
-- Harita karoları OpenStreetMap'tendir (anahtar gerekmez); koyu görünüm tarayıcıda renk çevirerek elde edilir. © OpenStreetMap katkıda bulunanlar.
+- Uç noktalar: `/api/ozet`, `/api/otobus?hat=35`, `/api/eczane?yer=Bornova`, `/api/hava?yer=Alsancak`, `/api/etkinlik?gun=7`, `/api/durak?ad=...`, `/api/yaklasan?id=...`, `/api/rota?nereden=Bornova&nereye=Konak`, `/api/yakin?yer=Mavibahçe&tur=metro`, `/api/yer-ara?q=yasar univ`, `/api/kaynaklar`.
+- Ortam değişkenleri: `PORT` (8080), `HOST`, `WEB_SIMULASYON=1`, `PHOTON_API_URL` (kendi Photon sunucunuz için). Barındırmada IP başına dakikada 120 istek sınırı vardır.
+- Harita karoları OpenStreetMap'tendir (anahtar gerekmez); koyu görünüm tarayıcıda renk çevirerek elde edilir. Binalarda ve yerleşim alanlarında seyrek, sıcak pencere ışıkları vardır (adrese `?isik=0` eklenince kapanır). © OpenStreetMap katkıda bulunanlar.
+
+### Yılbaşı teması
+
+Arayüzde Aralık ve Ocak başında kendiliğinden açılan bir yılbaşı teması var: haritada kar yağar (haritayı sürükleyince rüzgâr eser), üstte ışık garlandı yanar, Noel Baba kızağı geçer, vurgu rengi altına döner, düğmelere tıklayınca kıvılcım çıkar. Rota çizgileri şeker bastonu gibi bantlanır, otobüsler Noel Baba şapkası takar. Haritanın sağındaki kar tanesi düğmesiyle açılıp kapanır, seçim tarayıcıda hatırlanır. Adrese `?yilbasi=1` veya `?yilbasi=0` ekleyerek de zorlanabilir; sunum açılışı için `?acilis=1` eklenince "Mutlu yıllar" ekranı gelir. Tema `public/yilbasi.css` ve `public/yilbasi.js` dosyalarındadır; ikisini silince arayüz eski haline döner.
 
 ## Canlı yayına alma (uzak sürüm)
 
@@ -244,11 +250,12 @@ Docker olmadan: `MCP_API_KEY=... npm run start:http`. Kimlik doğrulama testi: `
 | Değişken | Varsayılan | Açıklama |
 |---|---|---|
 | `MCP_API_KEY` | - | Uzak sürüm için zorunlu; virgülle birden fazla anahtar |
-| `PORT` | 3000 | HTTP portu (Render kendisi verir) |
+| `PORT` | 3000 | HTTP portu (Render kendisi verir); web arayüzünde varsayılan 8080 |
 | `REDIS_URL` | - | Verilirse Redis önbellek |
 | `ZAMAN_ASIMI_MS` | 6000 | Her API denemesi için zaman aşımı |
 | `DENEME_SAYISI` | 3 | API deneme sayısı |
-| `SIMULE_KAPALI` | - | Demo: `otobus,metro,tramvay,izban,vapur,eczane,hava,havaCanli,havaDurumu,etkinlik` içinden çökmüş sayılacaklar |
+| `SIMULE_KAPALI` | - | Demo: `otobus,metro,tramvay,izban,vapur,eczane,hava,havaCanli,havaDurumu,etkinlik,photon` içinden çökmüş sayılacaklar |
+| `PHOTON_API_URL` | `https://photon.komoot.io/api/` | Web arayüzündeki yer önerileri için Photon adresi (kendi Photon sunucunuz varsa) |
 
 ## Veriyi güncelleme
 
@@ -278,12 +285,13 @@ src/
   ag.ts             çok türlü ulaşım ağı ve aktarmalı rota arama
   canli.ts          canlı kaynak çağrıları, tarife hesapları
   kaynak.ts         fetch + yeniden deneme + devre kesici + bayat veri yedeği
+  yerara.ts         yazarken yer önerileri: gömülü veri + Photon (OpenStreetMap)
   dns.ts            DNS önbelleği
   onbellek.ts       Redis veya hafıza önbelleği
-  veri.ts           gömülü veri: duraklar, istasyonlar, durak arama
+  veri.ts           gömülü veri: duraklar, istasyonlar, bilinen yerler, durak arama
   ortak.ts          Türkçe metin, mesafe, İzmir saati
-public/             web arayüzü (index.html, app.js, komut.js, map.js, app.css)
-data/               eshot.json, ag.json, rayli.json, belgeler.json
+public/             web arayüzü (index.html, app.js, komut.js, oneri.js, map.js, app.css, yilbasi.js, yilbasi.css)
+data/               eshot.json, ag.json, rayli.json, belgeler.json, yerler.json
 scripts/            gtfs-hazirla, ag-hazirla, belge-hazirla, test, test-http
 render.yaml         Render Blueprint
 Dockerfile, docker-compose.yml
