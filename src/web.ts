@@ -12,6 +12,9 @@
 //   GET  /api/durak?ad=Fahrettin   (veya enlem/boylam: yakındaki duraklar)
 //   GET  /api/yaklasan?id=10368
 //   GET  /api/rota?nereden=Bornova&nereye=Konak   (canlı, aktarmalı rota; ulasim_rota aracıyla aynı hesap)
+//   GET  /api/yakin?yer=Mavibahçe&tur=metro   (en yakın metro/İZBAN/tramvay/iskele + otobüs durakları; tur boşsa hepsi)
+//   GET  /api/yer-ara?q=yasar univ   (yazarken yer önerileri: gömülü veri + Photon/OpenStreetMap)
+//        Seçilen öneri diğer uçlara "Ad @ enlem,boylam" biçiminde yer adı olarak verilebilir.
 //   GET  /api/kaynaklar    kaynak sağlığı
 //   POST /api/simule       {"kaynak":"eczane","mod":"normal|onbellek|kapali"}  (sadece WEB_SIMULASYON=1 iken)
 //
@@ -22,11 +25,12 @@ import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DUGUMLER, dugumAdi, hatAdi, noktaBul, type Nokta } from "./ag.js";
+import { DUGUMLER, dugumAdi, hatAdi, noktaBul, yakinIstasyonlar, type Nokta, type RayliTur } from "./ag.js";
 import { dkSaat, diziMi, yaklasanOtobusler, type OtobusKonum } from "./canli.js";
 import { rotaCanli } from "./araclar/ulasim.js";
 import { ETKINLIK_API, IZMIR_API, KAYNAKLAR, KaynakHatasi, SIMULE_COKUS, SIMULE_KAPALI, getir, yokla, type KaynakAdi, type Sonuc } from "./kaynak.js";
 import { onbellek } from "./onbellek.js";
+import { PHOTON_API, yerAra } from "./yerara.js";
 import { aqiYorum, duzMetin, havaKodu, tarihYaz, type Eczane, type Etkinlik, type HavaOlcum, type Tahmin } from "./araclar/sehir.js";
 import { izmirSaati, mesafeM, sadelestir, sayi } from "./ortak.js";
 import { DURAKLAR, GTFS_TARIHI, HATLAR, HAVA_ISTASYONLARI, durak, durakAra, durakHatlariListesi, yakinDuraklar } from "./veri.js";
@@ -78,6 +82,13 @@ const sayiParam = (q: URLSearchParams, ad: string) => {
 
 /** Yer adını çözer; bulamazsa Türkçe hâl ekini atıp tekrar dener ("konaka" → "konak", "alsancakta" → "alsancak"). */
 function yerCoz(ad: string): Nokta | undefined {
+  // Arayüz "Konumumu kullan" deyince "38.42,27.14", öneri listesinden seçilen yer için "Ad @ 38.42,27.14" gönderir
+  const k = /^(?:(.+?)\s*@\s*)?(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)$/.exec(ad.trim());
+  if (k) {
+    const [enlem, boylam] = [Number(k[2]), Number(k[3])];
+    if (enlem < 35 || enlem > 43 || boylam < 24 || boylam > 31) throw new Hata(400, "Konum Türkiye'nin batısı dışında görünüyor.");
+    return { ad: k[1]?.trim().slice(0, 80) || "Konumun", enlem, boylam };
+  }
   const dogrudan = noktaBul(ad);
   if (dogrudan) return dogrudan;
   for (const ek of [/['’]?(?:dan|den|tan|ten)$/iu, /['’]?(?:ya|ye)$/iu, /['’]?(?:da|de|ta|te)$/iu, /['’]?(?:nin|nın|nun|nün)$/iu, /['’]?(?:a|e)$/iu]) {
@@ -100,7 +111,7 @@ function konumParam(q: URLSearchParams, varsayilan?: Nokta): Nokta | undefined {
   const yer = q.get("yer")?.trim();
   if (yer) {
     const n = yerCoz(yer);
-    if (!n) throw new Hata(404, `"${yer}" yeri bulunamadı. Bir semt, durak veya istasyon adı dene.`);
+    if (!n) throw new Hata(404, `"${yer}" yeri bulunamadı. Bir semt, durak, istasyon ya da bilinen bir yer (üniversite, AVM, hastane) dene.`);
     return n;
   }
   return varsayilan;
@@ -345,13 +356,45 @@ function durakAraEndpoint(q: URLSearchParams): Cevap {
   return { arac: "durak_ara", duraklar: duraklar.map((d) => ({ ...d, hatlar: durakHatlariListesi(d.id).slice(0, 14) })) };
 }
 
+/** Yazarken yer önerileri: gömülü veri + Photon (OpenStreetMap). ?q=yasar univ */
+async function yerAraEndpoint(q: URLSearchParams): Promise<Cevap> {
+  const sorgu = (q.get("q") ?? "").trim();
+  if (sorgu.length < 2) return { arac: "yer_ara", yerel: [], osm: [] };
+  const r = await yerAra(sorgu);
+  const photon: KaynakBilgi =
+    r.photon === "canli"
+      ? { kaynak: "photon", ad: KAYNAKLAR.photon, durum: "canli", yasSn: 0 }
+      : { kaynak: "photon", ad: KAYNAKLAR.photon, durum: r.photon === "onbellek" ? "bayat" : "hata", yasSn: 0, not: r.photonNot };
+  return { arac: "yer_ara", yerel: r.yerel, osm: r.osm, kaynaklar: [photon] };
+}
+
+const RAYLI_TURLER: RayliTur[] =["metro", "izban", "tramvay", "vapur"];
+/** Bir yere en yakın metro/İZBAN/tramvay/iskele (ve otobüs durakları). ?yer=Mavibahçe&tur=metro */
+function yakin(q: URLSearchParams): Cevap {
+  const istenen = (q.get("tur") ?? "").split(",").filter((t): t is RayliTur => (RAYLI_TURLER as string[]).includes(t));
+  const turler = istenen.length ? istenen : RAYLI_TURLER;
+  const n = konumParam(q);
+  if (!n) throw new Hata(400, "Yer adı veya konum gerekli.");
+  const istasyonlar = yakinIstasyonlar(n.enlem, n.boylam, turler, 4);
+  // İstenen tür uzaktaysa (ör. Karşıyaka'da metro yok) diğer raylı/iskele seçeneklerini de öner
+  const uzak = istenen.length > 0 && (istasyonlar[0]?.mesafe ?? Infinity) > 1500;
+  return {
+    arac: "durak_ara", // MCP'de aynı cevabı durak_ara verir (ad bir durak değil de yer olduğunda)
+    yer: n,
+    turler,
+    istasyonlar,
+    digerleri: uzak ? yakinIstasyonlar(n.enlem, n.boylam, RAYLI_TURLER.filter((t) => !istenen.includes(t)), 3) : [],
+    duraklar: yakinDuraklar(n.enlem, n.boylam, 3).map((d) => ({ id: d.id, ad: d.ad, enlem: d.enlem, boylam: d.boylam, mesafe: d.mesafe, hatlar: durakHatlariListesi(d.id).slice(0, 10) })),
+  };
+}
+
 async function rota(q: URLSearchParams): Promise<Cevap> {
   const nereden = q.get("nereden")?.trim();
   const nereye = q.get("nereye")?.trim();
   if (!nereden || !nereye) throw new Hata(400, "Nereden ve nereye gerekli (ör. Bornova → Konak).");
   const A = yerCoz(nereden);
   const B = yerCoz(nereye);
-  if (!A || !B) throw new Hata(404, `"${!A ? nereden : nereye}" için durak, istasyon veya iskele bulunamadı. Bir semt, durak, metro/İZBAN istasyonu veya iskele adı dene.`);
+  if (!A || !B) throw new Hata(404, `"${!A ? nereden : nereye}" için durak, istasyon veya iskele bulunamadı. Bir semt, durak, metro/İZBAN istasyonu, iskele ya da bilinen bir yer (üniversite, AVM, hastane) dene.`);
   const h = await rotaCanli(A, B);
   const secenekler = h.gecerli.slice(0, 4).map((c) => ({
     toplamDk: c.toplamDk,
@@ -438,6 +481,7 @@ async function kaynaklar(): Promise<Cevap> {
     { kod: "havaCanli", url: `${HAVA_KALITE_API}?latitude=38.42&longitude=27.14&current=european_aqi` },
     { kod: "havaDurumu", url: `${HAVA_DURUMU_API}?latitude=38.42&longitude=27.14&current=temperature_2m` },
     { kod: "etkinlik", url: ETKINLIK_API },
+    { kod: "photon", url: `${PHOTON_API}?q=konak&limit=1` },
   ];
   const sonuc = await Promise.all(liste.map(async (k) => ({ kod: k.kod, ...(await yokla(k.kod, k.url)), simule: SIMULE_KAPALI.has(k.kod) ? "kapali" : SIMULE_COKUS.has(k.kod) ? "onbellek" : "normal" })));
   return { arac: "kaynak_durumu", kaynak: sonuc, onbellek: (await onbellek()).tur, simulasyon: SIMULASYON };
@@ -524,6 +568,8 @@ async function api(req: IncomingMessage, res: ServerResponse, yol: string, q: UR
     else if (yol === "/api/durak") c = durakAraEndpoint(q);
     else if (yol === "/api/yaklasan") c = await yaklasan(q);
     else if (yol === "/api/rota") c = await rota(q);
+    else if (yol === "/api/yakin") c = yakin(q);
+    else if (yol === "/api/yer-ara") c = await yerAraEndpoint(q);
     else if (yol === "/api/kaynaklar") c = await kaynaklar();
     else throw new Hata(404, "Böyle bir uç nokta yok.");
     json(res, 200, { ok: true, sureMs: Date.now() - t, saat: izmirSaati().saat, ...c });

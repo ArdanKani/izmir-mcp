@@ -55,6 +55,11 @@ await cagir(c, "ulasim_rota", { nereden: "Narlıdere", nereye: "Bostanlı" }, { 
 await cagir(c, "ulasim_rota", { nereden: "Bornova", nereye: "Havalimanı" }, { hata: false, biri: ["204", "İZBAN"] });
 await cagir(c, "ulasim_rota", { nereden: "Xyzqwe", nereye: "Konak" }, { hata: true });
 
+console.log("\n===== Bilinen yerler (üniversite, AVM) =====");
+await cagir(c, "ulasim_rota", { nereden: "Bornova", nereye: "Yaşar Üniversitesi" }, { hata: false, icerir: ["Yaşar Üniversitesi"] });
+await cagir(c, "durak_ara", { ad: "Yaşar Üniversitesi" }, { hata: false, icerir: ["Bölge metro istasyonu"] });
+await cagir(c, "durak_ara", { ad: "Mavibahçe" }, { hata: false, icerir: ["MaviBahçe AVM", "tramvay"] });
+
 console.log("\n===== (b) Birden çok kaynak =====");
 await cagir(c, "hava_durumu", { yer: "Bornova", gun: 2 }, { hata: false, icerir: ["°C"] });
 await cagir(c, "hava_kalitesi", { yer: "Bornova" }, { hata: false });

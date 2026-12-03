@@ -102,6 +102,31 @@ export function istasyonBul(liste: Istasyon[], sorgu: string): Istasyon | undefi
   return bestP >= 50 ? best : undefined;
 }
 
+// ---------- Bilinen yerler (üniversite, AVM, hastane...) ----------
+// Durak verisinde adı geçmeyen ama sık sorulan yerler. Koordinatlar OpenStreetMap'ten (data/yerler.json).
+export interface YerIsareti {
+  ad: string;
+  tur: string;
+  esAdlar: string[];
+  enlem: number;
+  boylam: number;
+}
+export const YER_ISARETLERI = (JSON.parse(readFileSync(join(DATA, "yerler.json"), "utf8")) as { yerler: YerIsareti[] }).yerler;
+const yerAdlari = YER_ISARETLERI.flatMap((y) => [sadelestir(y.ad), ...y.esAdlar.map(sadelestir)].map((ad) => ({ ad, y }))).sort(
+  (a, b) => b.ad.length - a.ad.length, // uzun ad önce: "konak pier" "konak"tan önce denensin
+);
+/** Türkçe hâl ekleri: "yasar universitesine", "mavibahceden" gibi kesmesiz yazımlar için. */
+const EK = /^(?:n?(?:a|e|i|u|da|de|ta|te|dan|den|tan|ten|ya|ye|yi|yu)|nin|nun)$/;
+
+/** Sorgu bilinen bir yerin adıysa (veya adı + hâl eki) o yeri döner. Sorgunun içinde geçmesi yetmez: "yaşar" tek başına eşleşmez. */
+export function yerIsaretiBul(sorgu: string): YerIsareti | undefined {
+  const q = sadelestir(sorgu);
+  const adaylar = [q, q.replace(/ (avm|alisveris merkezi|kampusu|yerleskesi)$/, "")];
+  for (const { ad, y } of yerAdlari)
+    for (const a of adaylar) if (a === ad || (a.startsWith(ad) && EK.test(a.slice(ad.length)))) return y;
+  return undefined;
+}
+
 export interface Yer {
   ad: string;
   enlem: number;
@@ -111,6 +136,8 @@ export interface Yer {
 
 /** "Bornova", "Alsancak", "Karşıyaka İskele" gibi bir yer adını koordinata çevirir. */
 export function yerBul(sorgu: string): Yer | undefined {
+  const y = yerIsaretiBul(sorgu);
+  if (y) return { ad: y.ad, enlem: y.enlem, boylam: y.boylam, kaynak: "yer" };
   const m = istasyonBul(METRO, sorgu);
   if (m) return { ad: `${m.ad} (metro istasyonu)`, enlem: m.enlem, boylam: m.boylam, kaynak: "metro" };
   const z = istasyonBul(IZBAN, sorgu);

@@ -6,6 +6,76 @@ const KARO = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"; // © OpenStreetM
 const KOYU_FILTRE = "invert(1) hue-rotate(180deg) brightness(0.82) contrast(0.92) saturate(0.55)";
 const ABC = ["a", "b", "c", "d"];
 
+// ---------- Ev ışıkları ----------
+// Koyu haritada binalara ve yerleşim alanlarına seyrek, sıcak pencere ışıkları. Abartısız: harita ve yazılar aynen kalır,
+// ışıklar sadece üstüne hafifçe eklenir. Her karo için yüklenince BİR KEZ hesaplanır (animasyon yok, çizimde ek yük yok).
+// Işık yerleri karo koordinatından türetilir; harita her açıldığında aynı pencereler yanar. Kapatmak için ?isik=0.
+const EV_ISIGI = new URLSearchParams(location.search).get("isik") !== "0";
+const ISIK_RENK = [[255, 196, 120], [255, 214, 150], [255, 178, 96], [250, 226, 180]];
+
+function evIsiklari(img, kx, ky) {
+  try {
+    const c = document.createElement("canvas");
+    c.width = c.height = 256;
+    const x = c.getContext("2d", { willReadFrequently: true });
+    x.drawImage(img, 0, 0, 256, 256);
+    const kaynak = x.getImageData(0, 0, 256, 256).data;
+    x.clearRect(0, 0, 256, 256);
+    let adet = 0;
+    for (let i = 0, p = 0; i < kaynak.length; i += 4, p++) {
+      const r = kaynak[i], g = kaynak[i + 1], b = kaynak[i + 2];
+      // OSM renkleri: bina #d9d0c9 (yakın zoom), yerleşim alanı #e0dfdf ve uzak zoomdaki gri tonları
+      const bina = Math.abs(r - 217) < 9 && Math.abs(g - 208) < 9 && Math.abs(b - 201) < 9;
+      const yerlesim = !bina && r > 205 && r < 240 && Math.abs(r - g) < 4 && Math.abs(g - b) < 4;
+      if (!bina && !yerlesim) continue;
+      // Karo ve piksel konumundan sabit "rastgele" sayı
+      let h = (kx * 73856093) ^ (ky * 19349663) ^ (p * 83492791);
+      h = Math.imul(h ^ (h >>> 13), 1274126177);
+      const z = ((h ^ (h >>> 16)) >>> 0) % 1000;
+      if (z >= (bina ? 9 : 4)) continue; // binalarda binde 9, yerleşim alanında binde 4 nokta yanar
+      const k = ISIK_RENK[z % 4];
+      x.fillStyle = `rgba(${k[0]},${k[1]},${k[2]},${0.75 + (z % 3) * 0.12})`; // pencereden pencereye parlaklık farkı
+      x.fillRect(p & 255, p >> 8, 2, 2); // 2x2 pencere
+      adet++;
+    }
+    if (!adet) return null;
+    // Hafif hale: bulanık kopya altta, keskin pencereler üstte
+    const son = document.createElement("canvas");
+    son.width = son.height = 256;
+    const s = son.getContext("2d");
+    if (typeof s.filter === "string") {
+      s.filter = "blur(2px)";
+      s.drawImage(c, 0, 0);
+      s.filter = "none";
+    }
+    s.drawImage(c, 0, 0);
+    return son;
+  } catch {
+    return null; // karo okunamazsa (CORS) ışıksız devam
+  }
+}
+
+/**
+ * Karonun ekrana çizilecek son hali: koyulaştırma filtresi ve ev ışıkları BİR KEZ uygulanır.
+ * Önceden filtre her karede her karoya yeniden uygulanıyordu; sürüklerken kasmanın ana sebebi buydu.
+ * ctx.filter desteklenmiyorsa (Safari) null döner ve eski yol (tüm tuvale birleştirme işlemleri) kullanılır.
+ */
+function hazirKaro(img, isik) {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const x = c.getContext("2d");
+  if (typeof x.filter !== "string") return null;
+  x.filter = KOYU_FILTRE;
+  x.drawImage(img, 0, 0, 256, 256);
+  x.filter = "none";
+  if (isik) {
+    x.globalCompositeOperation = "lighter";
+    x.globalAlpha = 0.85;
+    x.drawImage(isik, 0, 0);
+  }
+  return c;
+}
+
 export class Harita {
   constructor(kap, { enlem = 38.42, boylam = 27.14, zoom = 11.5, minZoom = 8, maxZoom = 18.5 } = {}) {
     this.kap = kap;
@@ -38,6 +108,7 @@ export class Harita {
       if (d) this.git({ zoom: this.zoom + d }, 250);
     });
     new ResizeObserver(() => this.boyutla()).observe(kap);
+    addEventListener("harita-ciz", () => this.ciz()); // tema gibi dış etkenler yeniden çizim isteyebilir
     this.boyutla();
     this.olaylar();
   }
@@ -211,12 +282,20 @@ export class Harita {
     const sol = m.x - w / 2 / olcek;
     const ust = m.y - h / 2 / olcek;
     const n = 2 ** tz;
-    if (filtreVar) ctx.filter = KOYU_FILTRE;
+    const isikli = []; // (yalnızca hazır karo yoksa) ev ışığı olan karolar, harita boyandıktan sonra üstüne eklenir
     for (let ty = Math.floor(ust / 256); ty <= Math.floor((ust + h / olcek) / 256); ty++) {
       if (ty < 0 || ty >= n) continue;
       for (let tx = Math.floor(sol / 256); tx <= Math.floor((sol + w / olcek) / 256); tx++) {
         const img = this.karo(tz, ((tx % n) + n) % n, ty);
-        if (img?.complete && img.naturalWidth) ctx.drawImage(img, Math.round((tx * 256 - sol) * olcek), Math.round((ty * 256 - ust) * olcek), Math.ceil(ts), Math.ceil(ts));
+        if (img?.hazir) {
+          // Filtresi ve ışıkları önceden uygulanmış karo: tek, ucuz bir çizim
+          ctx.drawImage(img.hazir, Math.round((tx * 256 - sol) * olcek), Math.round((ty * 256 - ust) * olcek), Math.ceil(ts), Math.ceil(ts));
+        } else if (img?.complete && img.naturalWidth) {
+          if (filtreVar) ctx.filter = KOYU_FILTRE;
+          ctx.drawImage(img, Math.round((tx * 256 - sol) * olcek), Math.round((ty * 256 - ust) * olcek), Math.ceil(ts), Math.ceil(ts));
+          if (filtreVar) ctx.filter = "none";
+          if (img.isik) isikli.push([img.isik, tx, ty]);
+        }
       }
     }
 
@@ -232,6 +311,15 @@ export class Harita {
       ctx.globalCompositeOperation = "lighten";
       ctx.fillStyle = "#0d1920";
       ctx.fillRect(0, 0, w, h);
+      ctx.globalCompositeOperation = "source-over";
+    }
+
+    // Ev ışıkları: koyulaştırılmış haritanın üstüne, ışığı "ekleyerek" (yazıların ve yolların rengini bozmaz)
+    if (isikli.length) {
+      ctx.globalCompositeOperation = "lighter";
+      ctx.globalAlpha = 0.85;
+      for (const [isik, tx, ty] of isikli) ctx.drawImage(isik, Math.round((tx * 256 - sol) * olcek), Math.round((ty * 256 - ust) * olcek), Math.ceil(ts), Math.ceil(ts));
+      ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = "source-over";
     }
 
@@ -256,10 +344,16 @@ export class Harita {
     if (!img) {
       img = new Image();
       img.crossOrigin = "anonymous";
-      img.onload = () => this.ciz();
+      img.onload = () => {
+        if (EV_ISIGI) img.isik = evIsiklari(img, x + z * 7919, y);
+        img.hazir = hazirKaro(img, img.isik);
+        if (img.hazir) img.isik = null; // ışıklar hazır karoya işlendi
+        this.ciz();
+      };
       img.src = KARO.replace("{s}", ABC[(x + y) % 4]).replace("{z}", z).replace("{x}", x).replace("{y}", y);
       this.karolar.set(k, img);
-      if (this.karolar.size > 400) this.karolar.delete(this.karolar.keys().next().value);
+      // Her karo için hazır bir tuval tutulduğundan önbellek biraz daha küçük (yaklaşık 300 × 256 KB)
+      if (this.karolar.size > 300) this.karolar.delete(this.karolar.keys().next().value);
     }
     return img;
   }
@@ -269,10 +363,20 @@ export class Harita {
     const nokta = new Map();
     let onceki = null;
     let hareket = false;
+    // Sürüklerken body.harita-suruklen: CSS bu sırada panellerin pahalı arka plan bulanıklığını kapatır
+    let suruklemeZamani = 0;
+    const suruklemeBitti = () => {
+      clearTimeout(suruklemeZamani);
+      suruklemeZamani = setTimeout(() => document.body.classList.remove("harita-suruklen"), 120);
+    };
     this.kap.addEventListener("pointerdown", (e) => {
       if (e.target.closest(".harita-dugme, .harita-telif")) return;
+      clearTimeout(suruklemeZamani);
+      document.body.classList.add("harita-suruklen");
       nokta.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      this.kap.setPointerCapture(e.pointerId);
+      try {
+        this.kap.setPointerCapture(e.pointerId); // bazı cihazlarda (kalem, dokunmatik iptali) işaretçi çoktan bitmiş olabilir
+      } catch {}
       hareket = false;
       onceki = null;
       cancelAnimationFrame(this.anim);
@@ -303,6 +407,7 @@ export class Harita {
       nokta.delete(e.pointerId);
       onceki = null;
       if (!hareket && !nokta.size && !e.target.closest(".mk, .acilir")) this.acilirKapat();
+      if (!nokta.size) suruklemeBitti();
     };
     this.kap.addEventListener("pointerup", bitir);
     this.kap.addEventListener("pointercancel", bitir);
@@ -310,6 +415,8 @@ export class Harita {
       "wheel",
       (e) => {
         e.preventDefault();
+        document.body.classList.add("harita-suruklen"); // tekerlekle yakınlaşırken de bulanıklık beklesin
+        suruklemeBitti();
         this.yakinlas(-e.deltaY * (e.ctrlKey ? 0.012 : 0.0018), e.clientX, e.clientY);
       },
       { passive: false },
@@ -337,23 +444,32 @@ export class Harita {
 
 /** Hazır katmanlar: sabit nokta bulutu (duraklar) ve çizgiler. */
 export function noktaKatmani(noktalar, { renk = "rgba(95,214,200,.34)", yaricap = 1.6, enAzZoom = 11 } = {}) {
+  // Web Mercator konumları (0–1) bir kez hesaplanır; her karede yalnızca ölçeklenir.
+  // Tüm noktalar tek bir yola eklenip tek seferde boyanır (11 bin ayrı fill yerine bir tane).
+  const xy = new Float64Array(noktalar.length * 2);
+  noktalar.forEach(([enlem, boylam], i) => {
+    const sin = Math.sin((enlem * Math.PI) / 180);
+    xy[i * 2] = (boylam + 180) / 360;
+    xy[i * 2 + 1] = 0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI);
+  });
   return {
     cizim(ctx, h) {
       if (h.zoom < enAzZoom) return;
       const r = yaricap * (0.7 + (h.zoom - enAzZoom) * 0.18);
-      ctx.fillStyle = renk;
       const m = h.dunya(h.c.enlem, h.c.boylam);
       const S = 256 * 2 ** h.zoom;
-      for (const [enlem, boylam] of noktalar) {
-        const x = ((boylam + 180) / 360) * S - m.x + h.w / 2;
+      const dx = h.w / 2 - m.x, dy = h.h / 2 - m.y;
+      ctx.fillStyle = renk;
+      ctx.beginPath();
+      for (let i = 0; i < xy.length; i += 2) {
+        const x = xy[i] * S + dx;
         if (x < -4 || x > h.w + 4) continue;
-        const sin = Math.sin((enlem * Math.PI) / 180);
-        const y = (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * S - m.y + h.h / 2;
+        const y = xy[i + 1] * S + dy;
         if (y < -4 || y > h.h + 4) continue;
-        ctx.beginPath();
+        ctx.moveTo(x + r, y);
         ctx.arc(x, y, r, 0, 6.2832);
-        ctx.fill();
       }
+      ctx.fill();
     },
   };
 }
@@ -377,6 +493,7 @@ export function cizgiKatmani(cizgiler) {
         ctx.strokeStyle = c.renk;
         ctx.lineWidth = c.kalinlik ?? 5;
         ctx.stroke(yol);
+        h.cizgiSusu?.(ctx, yol, c.kalinlik ?? 5); // isteğe bağlı süs (bkz. yilbasi.js)
         if (h.zoom >= 12.3) {
           ctx.fillStyle = "#0d1920";
           ctx.strokeStyle = c.renk;

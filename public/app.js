@@ -3,6 +3,7 @@
 
 import { Harita, cizgiKatmani, noktaKatmani } from "./map.js";
 import { ORNEKLER, komutAnla } from "./komut.js";
+import { OSM_TELIF, kutuDegeri, kutuyaYaz, oneriBagla, oneriKodu, satirHtml, yerAra, yerGoster } from "./oneri.js";
 
 const $ = (s, k = document) => k.querySelector(s);
 const $$ = (s, k = document) => [...k.querySelectorAll(s)];
@@ -107,6 +108,17 @@ function bayatKarti(j) {
   if (!b.length) return "";
   return `<div class="durum bayat"><h3>Canlı servis yanıt vermiyor</h3><p>${b.map((k) => `${esc(k.ad)}: ${yas(k.yasSn)} önce alınmış son gerçek veri gösteriliyor.`).join("<br>")}</p><p class="kucuk-yazi soluk">Önbellek sayesinde sayfa boş kalmıyor; ama bu veri güncel olmayabilir.</p></div>`;
 }
+/** Özet kartlardaki durum rozeti: yalnızca bütün kaynaklar canlıysa "canlı" der. */
+function durumRozeti(kaynaklar = [], canliMetin, tahminMetin = "tahmini") {
+  const bayat = kaynaklar.filter((k) => k.durum === "bayat");
+  const hata = kaynaklar.some((k) => k.durum === "hata");
+  const [nokta, metin] = hata
+    ? ['<span class="nokta hata"></span>', tahminMetin]
+    : bayat.length
+      ? ['<span class="nokta bayat"></span>', `önbellek · ${yas(Math.max(...bayat.map((k) => k.yasSn ?? 0)))} önce`]
+      : ['<span class="canli-nokta"></span>', canliMetin];
+  return `<span class="rozet" style="background:rgba(255,255,255,.14);color:#fff">${nokta}${metin}</span>`;
+}
 function kismiHataKarti(j) {
   const h = (j.kaynaklar ?? []).filter((k) => k.durum === "hata");
   if (!h.length || !j.ok) return "";
@@ -129,6 +141,29 @@ function iz(j, arac) {
   kutu.innerHTML = `<span class="iz-et">Nereden geldi?</span><div class="iz-satir"><code>${esc(j.arac ?? arac)}</code><span class="soluk">${j.sureMs ?? j._ms} ms</span>${
     kaynaklar || '<span class="rozet petrol">sunucuya gömülü veri</span>'
   }${json}</div>`;
+}
+/**
+ * Yer adı bulunamadığında: uydurmak yerine yer aramasından seçenek sun ("Bunu mu demek istediniz?").
+ * Seçenek de yoksa her zamanki hata kartı.
+ */
+async function bunuMu(j, sorgu, secince) {
+  const kutu = sonucKutusu();
+  const beklenen = istek;
+  kutu.innerHTML = iskelet(2);
+  let r = { oneriler: [], osmVar: false };
+  try {
+    r = await yerAra(sorgu);
+  } catch {
+    /* öneri servisine ulaşılamazsa düz hata kartı */
+  }
+  if (beklenen !== istek) return;
+  if (!r.oneriler.length) {
+    kutu.innerHTML = hataKarti(j);
+    return;
+  }
+  const liste = r.oneriler.slice(0, 6);
+  kutu.innerHTML = `<div class="durum bos"><h3>"${esc(sorgu)}" tam olarak bulunamadı</h3><p>Bunu mu demek istediniz?</p><div class="bunu-mu">${liste.map((o, i) => satirHtml(o, i)).join("")}</div>${r.osmVar ? OSM_TELIF : ""}</div>`;
+  $$(".bunu-mu .oneri-satir", kutu).forEach((b) => b.addEventListener("click", () => secince(oneriKodu(liste[Number(b.dataset.i)]), liste[Number(b.dataset.i)])));
 }
 function durKur(zaman, fonk) {
   clearInterval(zamanlayici);
@@ -267,7 +302,7 @@ SEKMELER.otobus = {
           .join("")
       : `<div class="durum bos"><h3>Şu an seferde otobüs görünmüyor</h3><p>Gece saatlerinde veya hat bugün çalışmıyorsa liste boş olabilir. Başka bir hat dene.</p></div>`;
     sonucKutusu().innerHTML = `${bayat}
-      <div class="kart ozet-kart"><div class="satir"><div><div class="buyuk">${j.otobusler.length}</div><div class="et">seferde otobüs</div></div><span class="bosluk"></span><span class="rozet" style="background:rgba(255,255,255,.14);color:#fff"><span class="canli-nokta"></span>canlı · 15 sn'de bir yenilenir</span></div><div class="ad">${esc(j.hat)} · ${esc(j.hatAdi ?? "Hat bilgisi gömülü listede yok")}</div></div>
+      <div class="kart ozet-kart"><div class="satir"><div><div class="buyuk">${j.otobusler.length}</div><div class="et">seferde otobüs</div></div><span class="bosluk"></span>${durumRozeti(j.kaynaklar, "canlı · 15 sn'de bir yenilenir")}</div><div class="ad">${esc(j.hat)} · ${esc(j.hatAdi ?? "Hat bilgisi gömülü listede yok")}</div></div>
       ${lejant ? `<div class="cipler">${lejant}</div>` : ""}
       <div class="bolum-baslik">Otobüsler</div><div class="liste" id="otoListe">${liste}</div>`;
     $$("#otoListe .kart", gorunum).forEach((k) => k.addEventListener("click", () => this.sec(Number(k.dataset.id), j.hat)));
@@ -294,10 +329,12 @@ SEKMELER.eczane = {
   ac() {
     const d = D.eczane;
     gorunum.innerHTML = `
-      <form class="arama" id="form"><div class="alan">${IKON.ara}<input type="search" id="yer" autocomplete="off" placeholder="Semt veya durak, ör. Bornova" value="${esc(d.konumAdi ? "" : d.yer)}" aria-label="Semt"></div><button class="dugme">Bul</button></form>
+      <form class="arama" id="form"><div class="alan">${IKON.ara}<input type="search" id="yer" autocomplete="off" placeholder="Semt, durak veya yer, ör. Bornova" aria-label="Semt"></div><button class="dugme">Bul</button></form>
       <div class="cipler">${["Alsancak", "Konak", "Bornova", "Karşıyaka", "Buca", "Çiğli"].map((y) => `<button type="button" class="cip" data-yer="${y}" aria-pressed="${!d.konumAdi && y === d.yer}">${y}</button>`).join("")}<button type="button" class="cip" id="konumum" aria-pressed="${!!d.konumAdi}">📍 Konumum</button></div>
       <div id="sonuc"></div>`;
-    $("#form").addEventListener("submit", (e) => (e.preventDefault(), this.yukle({ yer: $("#yer").value.trim() })));
+    if (!d.konumAdi) kutuyaYaz($("#yer"), d.yer);
+    oneriBagla($("#yer"), { secince: (kod) => this.yukle({ yer: kod }) });
+    $("#form").addEventListener("submit", (e) => (e.preventDefault(), this.yukle({ yer: kutuDegeri($("#yer")) })));
     $$(".cip[data-yer]", gorunum).forEach((c) => c.addEventListener("click", () => this.yukle({ yer: c.dataset.yer })));
     $("#konumum").addEventListener("click", async () => {
       try {
@@ -321,6 +358,7 @@ SEKMELER.eczane = {
     if (no !== istek || aktif !== "eczane") return;
     iz(j, ARAC.eczane);
     haritayiTemizle();
+    if (!j.ok && yer && /bulunamad/.test(j.hata ?? "")) return bunuMu(j, yerGoster(yer), (kod) => (kutuyaYaz($("#yer"), kod), this.yukle({ yer: kod })));
     if (!j.ok) {
       sonucKutusu().innerHTML = hataKarti(j);
       tekrarBagla(() => this.yukle({ yer, konum }));
@@ -379,10 +417,12 @@ SEKMELER.hava = {
   ac() {
     const d = D.hava;
     gorunum.innerHTML = `
-      <form class="arama" id="form"><div class="alan">${IKON.ara}<input type="search" id="yer" autocomplete="off" placeholder="Semt, ör. Bornova" value="${esc(d.konumAdi ? "" : d.yer)}" aria-label="Semt"></div><button class="dugme">Göster</button></form>
+      <form class="arama" id="form"><div class="alan">${IKON.ara}<input type="search" id="yer" autocomplete="off" placeholder="Semt veya yer, ör. Bornova" aria-label="Semt"></div><button class="dugme">Göster</button></form>
       <div class="cipler">${["Alsancak", "Bornova", "Karşıyaka", "Buca", "Çiğli", "Güzelbahçe"].map((y) => `<button type="button" class="cip" data-yer="${y}" aria-pressed="${!d.konumAdi && y === d.yer}">${y}</button>`).join("")}<button type="button" class="cip" id="konumum" aria-pressed="${!!d.konumAdi}">📍 Konumum</button></div>
       <div id="sonuc"></div>`;
-    $("#form").addEventListener("submit", (e) => (e.preventDefault(), this.yukle({ yer: $("#yer").value.trim() })));
+    if (!d.konumAdi) kutuyaYaz($("#yer"), d.yer);
+    oneriBagla($("#yer"), { secince: (kod) => this.yukle({ yer: kod }) });
+    $("#form").addEventListener("submit", (e) => (e.preventDefault(), this.yukle({ yer: kutuDegeri($("#yer")) })));
     $$(".cip[data-yer]", gorunum).forEach((c) => c.addEventListener("click", () => this.yukle({ yer: c.dataset.yer })));
     $("#konumum").addEventListener("click", async () => {
       try {
@@ -404,6 +444,7 @@ SEKMELER.hava = {
     const j = await api("hava", konum ? { enlem: konum.enlem, boylam: konum.boylam } : { yer });
     if (no !== istek || aktif !== "hava") return;
     iz(j, ARAC.hava);
+    if (!j.ok && yer && /bulunamad/.test(j.hata ?? "")) return (haritayiTemizle(), bunuMu(j, yerGoster(yer), (kod) => (kutuyaYaz($("#yer"), kod), this.yukle({ yer: kod }))));
     if (!j.ok) {
       haritayiTemizle();
       sonucKutusu().innerHTML = hataKarti(j);
@@ -524,11 +565,14 @@ SEKMELER.durak = {
     const d = D.durak;
     izmirGenel();
     gorunum.innerHTML = `
-      <form class="arama" id="form"><div class="alan">${IKON.ara}<input type="search" id="ad" autocomplete="off" placeholder="Durak adı, ör. Fahrettin Altay" value="${esc(d.ad)}" aria-label="Durak adı"></div><button class="dugme">Ara</button></form>
+      <form class="arama" id="form"><div class="alan">${IKON.ara}<input type="search" id="ad" autocomplete="off" placeholder="Durak veya yer, ör. Fahrettin Altay" aria-label="Durak adı"></div><button class="dugme">Ara</button></form>
       <div class="cipler"><button type="button" class="cip" id="yakin">📍 Yakınımdaki duraklar</button>${["Konak", "Alsancak", "Bornova Metro", "Otogar"].map((y) => `<button type="button" class="cip" data-ad="${y}">${y}</button>`).join("")}</div>
       <div id="sonuc"><div class="durum bos"><h3>Bir durak ara</h3><p>Durak adını yazınca o duraktan geçen hatları ve durağa yaklaşan otobüsleri canlı gösteririm.</p></div></div>`;
-    $("#form").addEventListener("submit", (e) => (e.preventDefault(), this.ara($("#ad").value.trim())));
-    $$(".cip[data-ad]", gorunum).forEach((c) => c.addEventListener("click", () => ((D.durak.ad = c.dataset.ad), ($("#ad").value = c.dataset.ad), this.ara(c.dataset.ad))));
+    kutuyaYaz($("#ad"), d.ad);
+    // Öneriden otobüs durağı seçilirse o durak, başka bir yer seçilirse çevresindeki istasyon ve duraklar
+    oneriBagla($("#ad"), { secince: (kod, o) => (o.tur === "otobus" ? this.ara(o.durakAd) : this.yakin(kod)) });
+    $("#form").addEventListener("submit", (e) => (e.preventDefault(), this.ara(kutuDegeri($("#ad")))));
+    $$(".cip[data-ad]", gorunum).forEach((c) => c.addEventListener("click", () => ((D.durak.ad = c.dataset.ad), kutuyaYaz($("#ad"), c.dataset.ad), this.ara(c.dataset.ad))));
     $("#yakin").addEventListener("click", async () => {
       try {
         const k = await konumAl();
@@ -555,9 +599,72 @@ SEKMELER.durak = {
       sonucKutusu().innerHTML = hataKarti(j);
       return;
     }
+    // Ad bir durak değilse (ör. "Yaşar Üniversitesi", "Mavibahçe") o yerin çevresini göster
+    if (!j.duraklar.length && ad) return this.yakin(ad);
     d.son = j;
     this.liste(j);
     if (j.duraklar.length === 1 || konum) this.sec(j.duraklar[0]);
+  },
+  /** Bir yere en yakın metro/İZBAN/tramvay/iskele ve otobüs durakları ("Mavibahçe'ye yakın metro"). */
+  async yakin(yer, turler = []) {
+    const d = D.durak;
+    const no = ++istek;
+    d.ad = yer;
+    d.secili = null;
+    d.son = null;
+    if ($("#ad")) kutuyaYaz($("#ad"), yer);
+    sonucKutusu().innerHTML = iskelet(3);
+    const j = await api("yakin", { yer, tur: turler.join(",") });
+    if (no !== istek || aktif !== "durak") return;
+    iz(j, ARAC.durak);
+    if (!j.ok && /bulunamad/.test(j.hata ?? "")) return bunuMu(j, yerGoster(yer), (kod) => this.yakin(kod, turler));
+    if (!j.ok) {
+      sonucKutusu().innerHTML = hataKarti(j);
+      tekrarBagla(() => this.yakin(yer, turler));
+      return;
+    }
+    for (const m of d.pinler ?? []) m.sil();
+    d.pinler = [];
+    const TUR_AD = { metro: "metro", izban: "İZBAN", tramvay: "tramvay", vapur: "iskele" };
+    const istenenAd = j.turler.length === 4 ? "raylı sistem ve iskele" : j.turler.map((t) => TUR_AD[t]).join(" / ");
+    // 2 km'den uzağa yürüme süresi yazmak anlamsız: yalnızca mesafe
+    const sure = (s) => (s.mesafe <= 2000 ? `yürüyerek ~${s.yurumeDk} dk` : "yürüme mesafesinde değil");
+    const satir = (s) =>
+      `<div class="kart"><div class="satir"><span class="hat-no" style="background:${TUR_RENK[s.tur]}">${TUR_SIMGE[s.tur]}</span><div><h3>${esc(s.ad)}</h3><div class="kucuk-yazi soluk">${sure(s)}</div></div><span class="bosluk"></span><span class="mesafe">${mesafeYaz(s.mesafe)}</span></div></div>`;
+    const istenenIlk = j.istasyonlar[0];
+    const uzak = j.digerleri.length > 0;
+    // İstenen tür uzaktaysa başlıkta en yakın raylı seçenek yazar, istenen türün mesafesi uyarıda söylenir
+    const ilk = uzak ? j.digerleri[0] : istenenIlk;
+    const uzakUyari = uzak
+      ? `<div class="durum bayat"><h3>Yakında ${esc(istenenAd)} yok</h3><p>En yakın ${esc(istenenAd)}, ${esc(istenenIlk?.ad ?? "")}, kuş uçuşu ${mesafeYaz(istenenIlk?.mesafe ?? 0)} uzakta. Yürüme mesafesindeki seçenekler:</p></div><div class="liste">${j.digerleri.map(satir).join("")}</div>`
+      : "";
+    sonucKutusu().innerHTML = `
+      <div class="kart ozet-kart"><div class="satir"><div><div class="et">${esc(j.yer.ad)} için en yakın${uzak ? " raylı seçenek" : ""}</div><div class="buyuk" style="font-size:22px">${esc(ilk?.ad ?? "–")}</div></div><span class="bosluk"></span>${ilk ? `<span class="rozet" style="background:rgba(255,255,255,.14);color:#fff">${mesafeYaz(ilk.mesafe)}${ilk.mesafe <= 2000 ? ` · ~${ilk.yurumeDk} dk` : ""}</span>` : ""}</div><div class="ad">Mesafe kuş uçuşu; yürüme süresi tahminidir.</div></div>
+      ${uzakUyari}
+      <div class="bolum-baslik">${esc(istenenAd)}</div><div class="liste">${j.istasyonlar.map(satir).join("")}</div>
+      <div id="yaklasan"></div>
+      <div class="bolum-baslik">Yakındaki otobüs durakları</div><div class="liste" id="durakListe">${j.duraklar
+        .map(
+          (x) => `<div class="kart tikla" data-id="${x.id}"><div class="satir"><div><h3>${esc(x.ad)}</h3><div class="kucuk-yazi soluk">Durak ${x.id}</div></div><span class="bosluk"></span><span class="mesafe">${mesafeYaz(x.mesafe)}</span></div><div class="cipler" style="margin-top:8px;gap:4px">${x.hatlar.slice(0, 9).map((h) => `<span class="rozet">${esc(h)}</span>`).join("")}</div></div>`,
+        )
+        .join("")}</div>
+      <button type="button" class="dugme kucuk ikincil" id="yakinRota" style="margin-top:10px">${IKON.yol}${esc(j.yer.ad)} için rota bul</button>`;
+    // Harita: yer (★), istasyonlar (tür rengiyle), otobüs durakları
+    d.pinler.push(isaretciEkle({ enlem: j.yer.enlem, boylam: j.yer.boylam, html: '<div class="uc" style="--c:#F2985B">★</div>', ofset: "orta", z: 6 }));
+    for (const s of [...j.istasyonlar, ...j.digerleri])
+      d.pinler.push(isaretciEkle({ enlem: s.enlem, boylam: s.boylam, html: `<div class="uc" style="--c:${TUR_RENK[s.tur]};width:26px;height:26px;font-size:13px">${TUR_SIMGE[s.tur]}</div>`, ofset: "orta", z: 5 }));
+    for (const x of j.duraklar) {
+      const m = isaretciEkle({ enlem: x.enlem, boylam: x.boylam, html: '<div class="durak-isaret"></div>', ofset: "orta", z: 4, onclick: () => this.sec(x) });
+      m.durakId = x.id;
+      d.pinler.push(m);
+    }
+    const yakinlar = [...(j.digerleri.length ? j.digerleri : j.istasyonlar.slice(0, 2)), ...j.duraklar];
+    harita.sigdir([j.yer, ...yakinlar.filter((x) => x.mesafe < 3000)], bosluk());
+    $$("#durakListe .kart", gorunum).forEach((k) => k.addEventListener("click", () => this.sec(j.duraklar.find((x) => x.id === Number(k.dataset.id)))));
+    $("#yakinRota").addEventListener("click", () => {
+      Object.assign(D.rota, { nereden: "", neredenKonum: null, nereye: yer });
+      sekmeAc("rota");
+    });
   },
   liste(j) {
     const d = D.durak;
@@ -605,7 +712,7 @@ SEKMELER.durak = {
       tekrarBagla(() => this.yaklasan());
       return;
     }
-    kutu.innerHTML = `<div class="bolum-baslik">${esc(x.ad)} · yaklaşan otobüsler <span class="canli-nokta"></span></div>${bayatKarti(j)}
+    kutu.innerHTML = `<div class="bolum-baslik">${esc(x.ad)} · yaklaşan otobüsler ${(j.kaynaklar ?? []).every((k) => k.durum === "canli") ? '<span class="canli-nokta"></span>' : '<span class="nokta bayat"></span>'}</div>${bayatKarti(j)}
       ${
         j.otobusler.length
           ? `<div class="liste">${j.otobusler
@@ -623,7 +730,8 @@ SEKMELER.durak = {
 };
 
 // ===================== ROTA =====================
-D.rota = { nereden: "Bornova", nereye: "Konak", hava: true, sec: 0 };
+D.rota = { nereden: "Bornova", neredenKonum: null, nereye: "Konak", hava: true, sec: 0 };
+const KONUM_YAZI = "📍 Konumum";
 SEKMELER.rota = {
   ac() {
     const d = D.rota;
@@ -631,8 +739,8 @@ SEKMELER.rota = {
     gorunum.innerHTML = `
       <form class="rota-form" id="form">
         <div class="alanlar">
-          <div class="alan"><span style="--c:#5FD6C8">A</span><input type="text" id="nereden" autocomplete="off" placeholder="Nereden? ör. Bornova" value="${esc(d.nereden)}" aria-label="Nereden"></div>
-          <div class="alan"><span style="--c:#F2985B">B</span><input type="text" id="nereye" autocomplete="off" placeholder="Nereye? ör. Konak" value="${esc(d.nereye)}" aria-label="Nereye"></div>
+          <div class="alan"><span style="--c:#5FD6C8">A</span><input type="text" id="nereden" autocomplete="off" placeholder="Nereden? ör. Bornova, Yaşar Üniversitesi" aria-label="Nereden"></div>
+          <div class="alan"><span style="--c:#F2985B">B</span><input type="text" id="nereye" autocomplete="off" placeholder="Nereye? ör. Konak, MaviBahçe" aria-label="Nereye"></div>
         </div>
         <button type="button" class="ikon-dugme degis" id="degis" aria-label="Yerleri değiştir" title="Yerleri değiştir">${IKON.degis}</button>
         <button class="dugme rota-git">${IKON.yol}Rotayı bul</button>
@@ -641,32 +749,73 @@ SEKMELER.rota = {
       <div id="sonuc"></div>`;
     $("#form").addEventListener("submit", (e) => (e.preventDefault(), this.yukle()));
     $("#degis").addEventListener("click", () => {
-      const a = $("#nereden").value;
-      $("#nereden").value = $("#nereye").value;
-      $("#nereye").value = a;
+      const [a, b] = [kutuDegeri($("#nereden")), kutuDegeri($("#nereye"))];
+      kutuyaYaz($("#nereden"), b);
+      kutuyaYaz($("#nereye"), a === KONUM_YAZI ? "" : a); // konum yalnızca başlangıç olabilir
+      d.neredenKonum = null;
     });
-    $$(".cip[data-a]", gorunum).forEach((c) => c.addEventListener("click", () => (($("#nereden").value = c.dataset.a), ($("#nereye").value = c.dataset.b), this.yukle())));
+    $$(".cip[data-a]", gorunum).forEach((c) => c.addEventListener("click", () => (kutuyaYaz($("#nereden"), c.dataset.a), kutuyaYaz($("#nereye"), c.dataset.b), (d.neredenKonum = null), this.yukle())));
     $("#havaAc").addEventListener("click", (e) => {
       d.hava = !d.hava;
       e.currentTarget.setAttribute("aria-pressed", String(d.hava));
       this.yukle();
     });
+    // Konum kullanılıyorsa alanda "📍 Konumum" yazar; kişi alanı değiştirirse konum bırakılır
+    kutuyaYaz($("#nereden"), d.nereden);
+    kutuyaYaz($("#nereye"), d.nereye);
+    if (d.neredenKonum) $("#nereden").value = KONUM_YAZI;
+    $("#nereden").addEventListener("input", () => (d.neredenKonum = null));
+    // Yazarken öneriler: A seçilince B'ye geç, ikisi de doluysa rotayı bul
+    oneriBagla($("#nereden"), { secince: () => ((d.neredenKonum = null), $("#nereye").value.trim() ? this.yukle() : $("#nereye").focus()) });
+    oneriBagla($("#nereye"), { secince: () => ($("#nereden").value.trim() || d.neredenKonum ? this.yukle() : $("#nereden").focus()) });
     this.yukle();
+  },
+  /** Başlangıç belli değilse uydurmak yerine sor: konum ya da yazarak. */
+  nereden() {
+    const d = D.rota;
+    haritayiTemizle();
+    sonucKutusu().innerHTML = `<div class="durum bos"><h3>Nereden çıkıyorsun?</h3><p>${esc(d.nereye)} için rota bulmam için başlangıç noktası gerekiyor. Konumunu kullanabilir ya da A alanına bir semt, durak veya yer adı yazabilirsin.</p><button type="button" class="dugme kucuk" id="konumKullan">📍 Konumumu kullan</button></div>`;
+    $("#nereden")?.focus();
+    $("#konumKullan").addEventListener("click", async (e) => {
+      e.currentTarget.disabled = true;
+      try {
+        const k = await konumAl();
+        d.neredenKonum = k;
+        $("#nereden").value = KONUM_YAZI;
+        this.yukle();
+      } catch (err) {
+        sonucKutusu().innerHTML = `<div class="durum bos"><h3>Konum alınamadı</h3><p>${esc(err.message)} A alanına nereden çıkacağını yazıp "Rotayı bul"a bas.</p></div>`;
+        $("#nereden")?.focus();
+      }
+    });
   },
   async yukle({ sessiz = false } = {}) {
     const d = D.rota;
     const no = ++istek;
-    d.nereden = $("#nereden")?.value.trim() || d.nereden;
-    d.nereye = $("#nereye")?.value.trim() || d.nereye;
+    const alanA = $("#nereden") ? kutuDegeri($("#nereden")) : undefined;
+    if (alanA !== undefined && alanA !== KONUM_YAZI) d.nereden = alanA;
+    d.nereye = ($("#nereye") && kutuDegeri($("#nereye"))) || d.nereye;
+    if (!d.nereden && !d.neredenKonum) return this.nereden();
+    const nereden = d.neredenKonum ? `${d.neredenKonum.enlem.toFixed(5)},${d.neredenKonum.boylam.toFixed(5)}` : d.nereden;
     if (!sessiz) {
       d.sec = 0;
       sonucKutusu().innerHTML = iskelet(3);
     }
-    const [j, hv] = await Promise.all([api("rota", { nereden: d.nereden, nereye: d.nereye }), d.hava ? api("hava", { yer: d.nereye }) : Promise.resolve(null)]);
+    const [j, hv] = await Promise.all([api("rota", { nereden, nereye: d.nereye }), d.hava ? api("hava", { yer: d.nereye }) : Promise.resolve(null)]);
     if (no !== istek || aktif !== "rota") return;
     if (!j.ok) {
       iz(j, ARAC.rota);
       haritayiTemizle();
+      // Yer bulunamadıysa hangi taraf olduğunu bul ve "bunu mu demek istediniz?" seçenekleri sun
+      if (/bulunamad/.test(j.hata ?? "")) {
+        const taraf = j.hata.includes(`"${d.nereden}"`) ? "nereden" : "nereye";
+        return bunuMu(j, yerGoster(d[taraf]), (kod) => {
+          kutuyaYaz($(`#${taraf}`), kod);
+          if (taraf === "nereden") d.neredenKonum = null;
+          d[taraf] = kod;
+          this.yukle();
+        });
+      }
       sonucKutusu().innerHTML = hataKarti(j);
       tekrarBagla(() => this.yukle());
       return;
@@ -711,6 +860,9 @@ SEKMELER.rota = {
     }
     this.harita(s, j, sessiz);
     const aktarmaYazi = s.aktarma ? `${s.aktarma} aktarma` : "aktarmasız";
+    // Rozet yalnızca seçili seçeneğin kullandığı araç türlerine bakar
+    const secTurler = new Set(s.bacaklar.map((b) => b.tur));
+    const rotaKaynaklari = (j.kaynaklar ?? []).filter((k) => secTurler.has(k.kaynak));
     const ozet = (x) => x.bacaklar.map((b) => `${TUR_SIMGE[b.tur] ?? ""} ${esc(b.kod)}`).join(" → ");
     const yurume = s.yurumeBasDk + s.yurumeSonDk + (s.aktarma ? s.aktarmaYurumeDk : 0);
     const bacaklar = s.bacaklar
@@ -751,7 +903,7 @@ SEKMELER.rota = {
     }
     const nerede = sessiz ? gorunum.scrollTop : 0;
     sonucKutusu().innerHTML = `${bilgiKart}
-      <div class="kart ozet-kart"><div class="satir"><div><div class="buyuk">${s.toplamDk}<span style="font-size:16px;font-weight:600"> dk</span></div><div class="et">varış ~${esc(s.varis)} · ${aktarmaYazi}</div></div><span class="bosluk"></span><span class="rozet" style="background:rgba(255,255,255,.14);color:#fff"><span class="canli-nokta"></span>canlı · ${esc(j.rotaSaati)}</span></div><div class="ad">${esc(j.nereden.ad)} → ${esc(j.nereye.ad)}</div></div>
+      <div class="kart ozet-kart"><div class="satir"><div><div class="buyuk">${s.toplamDk}<span style="font-size:16px;font-weight:600"> dk</span></div><div class="et">varış ~${esc(s.varis)} · ${aktarmaYazi}</div></div><span class="bosluk"></span>${durumRozeti(rotaKaynaklari, `canlı · ${esc(j.rotaSaati)}`, `kısmen tahmini · ${esc(j.rotaSaati)}`)}</div><div class="ad">${esc(j.nereden.ad)} → ${esc(j.nereye.ad)}</div></div>
       <div class="bolum-baslik">Yolculuk adımları</div>
       <div class="kart" id="adimlar">${s.yurumeBasDk > 0 ? `<div class="yuru">🚶 ~${s.yurumeBasDk} dk yürü · ${esc(s.bacaklar[0].binis.ad)}</div>` : ""}${bacaklar}${s.yurumeSonDk > 0 ? `<div class="yuru">🚶 İndikten sonra ~${s.yurumeSonDk} dk yürü</div>` : ""}</div>
       ${havaKart}
@@ -891,7 +1043,7 @@ function komutCalistir(metin) {
   komutKutuAc(`<div class="komut-anladim"><div>Anladım: <b>${esc(r.ozet)}</b></div><div>Çağrılan MCP aracı: <code>${esc(r.arac)}</code></div></div>`, 6000);
   switch (r.niyet) {
     case "rota":
-      Object.assign(D.rota, { nereden: r.nereden, nereye: r.nereye, hava: true });
+      Object.assign(D.rota, { nereden: r.nereden, neredenKonum: null, nereye: r.nereye, hava: true });
       sekmeAc("rota");
       break;
     case "eczane":
@@ -913,6 +1065,11 @@ function komutCalistir(metin) {
       sekmeAc("durak");
       SEKMELER.durak.ara(r.ad);
       break;
+    case "yakin":
+      Object.assign(D.durak, { ad: r.yer, son: null, secili: null });
+      sekmeAc("durak");
+      SEKMELER.durak.yakin(r.yer, r.turler);
+      break;
     case "otobus":
       D.otobus.hat = r.hat;
       sekmeAc("otobus");
@@ -925,6 +1082,54 @@ $("#komutForm").addEventListener("submit", (e) => {
   const m = komutGiris.value.trim();
   if (m) komutCalistir(m);
 });
+// ---------- Sesle sor (tarayıcının ses tanıması; desteklemeyen tarayıcıda düğme görünmez) ----------
+const SesTanima = window.SpeechRecognition || window.webkitSpeechRecognition;
+const mikDugme = $("#komutMik");
+let tanima = null;
+if (SesTanima) {
+  mikDugme.hidden = false;
+  mikDugme.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (tanima) return tanima.stop();
+    tanima = new SesTanima();
+    tanima.lang = "tr-TR";
+    tanima.interimResults = true;
+    tanima.maxAlternatives = 1;
+    let son = "";
+    let hata = null;
+    tanima.onstart = () => {
+      mikDugme.classList.add("dinliyor");
+      mikDugme.setAttribute("aria-label", "Dinlemeyi durdur");
+      komutGiris.value = "";
+      komutKutuAc(`<div class="komut-anladim"><div><b>Dinliyorum…</b> Örneğin "Bornova'dan Konak'a nasıl giderim" de.</div><p>Konuşmayı tarayıcının kendi ses tanıma servisi metne çevirir; ardından kural tabanlı kutu çalışır.</p></div>`);
+    };
+    tanima.onresult = (ev) => {
+      son = [...ev.results].map((r) => r[0].transcript).join(" ").trim();
+      komutGiris.value = son;
+    };
+    tanima.onerror = (ev) => (hata = ev.error);
+    tanima.onend = () => {
+      mikDugme.classList.remove("dinliyor");
+      mikDugme.setAttribute("aria-label", "Sesle sor");
+      tanima = null;
+      if (son) return komutCalistir(son);
+      const MESAJ = {
+        "not-allowed": "Mikrofon izni verilmedi. Adres çubuğundaki izinlerden mikrofona izin verip tekrar dene.",
+        "service-not-allowed": "Bu tarayıcıda ses tanıma kullanılamıyor. Sorunu yazarak sorabilirsin.",
+        "audio-capture": "Mikrofon bulunamadı.",
+        network: "Ses tanıma servisine ulaşılamadı (internet gerekiyor). Sorunu yazarak sorabilirsin.",
+      };
+      const metin = MESAJ[hata] ?? "Ses algılanamadı. Mikrofona biraz daha yakın konuşup tekrar dene.";
+      komutKutuAc(`<div class="komut-anladim komut-yok"><div><b>Duyamadım.</b></div><p>${esc(metin)}</p></div>`, 6000);
+    };
+    try {
+      tanima.start();
+    } catch {
+      tanima = null;
+    }
+  });
+}
+
 komutGiris.addEventListener("focus", () => !komutGiris.value.trim() && ornekler());
 komutGiris.addEventListener("input", () => komutGiris.value.trim() && (komutKutu.hidden = true));
 komutGiris.addEventListener("keydown", (e) => e.key === "Escape" && ((komutKutu.hidden = true), komutGiris.blur()));

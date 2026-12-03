@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mesafeM, sadelestir } from "./ortak.js";
-import { DURAKLAR, HATLAR, IZBAN, METRO, durakAra, istasyonBul } from "./veri.js";
+import { DURAKLAR, HATLAR, IZBAN, METRO, durakAra, istasyonBul, yerIsaretiBul } from "./veri.js";
 
 export type Tur = "otobus" | "metro" | "izban" | "tramvay" | "vapur";
 
@@ -168,6 +168,8 @@ export interface Nokta {
 export function noktaBul(sorgu: string): Nokta | undefined {
   const q = sadelestir(sorgu);
   const iskeleIstendi = /\b(iskele|iskelesi|vapur)\b/.test(q);
+  const y = yerIsaretiBul(sorgu);
+  if (y) return { ad: y.ad, enlem: y.enlem, boylam: y.boylam };
   const temiz = q.replace(/\b(iskele|iskelesi|vapur|metro|metrosu|istasyonu|izban|tramvay|duragi)\b/g, "").trim();
 
   if (iskeleIstendi) {
@@ -192,6 +194,27 @@ export function noktaBul(sorgu: string): Nokta | undefined {
     enlem: yakin.reduce((a, x) => a + x.enlem, 0) / yakin.length,
     boylam: yakin.reduce((a, x) => a + x.boylam, 0) / yakin.length,
   };
+}
+
+export type RayliTur = Exclude<Tur, "otobus">;
+export interface YakinIstasyon {
+  tur: RayliTur;
+  ad: string;
+  enlem: number;
+  boylam: number;
+  /** kuş uçuşu metre */
+  mesafe: number;
+  yurumeDk: number;
+}
+
+/** Bir noktaya en yakın metro/İZBAN istasyonları, tramvay durakları ve iskeleler (türe göre süzülebilir). */
+export function yakinIstasyonlar(enlem: number, boylam: number, turler: RayliTur[] = ["metro", "izban", "tramvay", "vapur"], adet = 5): YakinIstasyon[] {
+  const istenen = new Set<Tur>(turler);
+  return DUGUMLER.filter((d) => istenen.has(d.tur))
+    .map((d) => ({ d, m: mesafeM(enlem, boylam, d.enlem, d.boylam) }))
+    .sort((a, b) => a.m - b.m)
+    .slice(0, adet)
+    .map(({ d, m }) => ({ tur: d.tur as RayliTur, ad: d.tur === "vapur" ? `${d.ad} İskelesi` : dugumAdi(d), enlem: d.enlem, boylam: d.boylam, mesafe: m, yurumeDk: yurumeDk(m) }));
 }
 
 // ---------- Rota arama ----------

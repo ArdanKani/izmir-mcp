@@ -21,6 +21,12 @@ const kokAl = (kelime) => {
   return i > 0 ? kelime.slice(0, i) : kelime;
 };
 
+// Kesmesiz yönelme/ayrılma eki: "Üniversitesine" / "Üniversitesinden" → "Üniversitesi"
+const yonelmeAt = (ifade) => ifade.replace(/(s[iıuü])n[ae]$/iu, "$1");
+const ayrilmaAt = (ifade) => ifade.replace(/(s[iıuü])nd[ae]n$/iu, "$1");
+// "Bornova'dan", kesmesiz "bornovadan", "üniversitesinden". Kısa kelimeler ("neden", "beden") sayılmaz.
+const ayrilmaMi = (k) => /'(?:dan|den|tan|ten)$/iu.test(k) || (sade(k).length > 6 && /(?:dan|den|tan|ten)$/iu.test(k));
+
 const DOLGU = new Set(
   "nasil gidilir giderim gidebilirim gideyim git gitmek ulasim ulasirim rota yol kac ne nerede nerde hangi var mi mu mı mü bana goster gosterir misin soyler misin icin ile ve su an simdi bugun yakin yakinda en bir lutfen acik olan nobetci nobetciler eczane eczaneler eczanesi hava havasi kalitesi durumu nasildir nedir olur mu otobus otobusler hat numarali nolu no".split(" "),
 );
@@ -51,6 +57,36 @@ export function komutAnla(girdi) {
   const kelimeler = bol(ham);
   const hava = /\b(hava|aqi|sicaklik|yagmur|yagis|derece|kirlilik|nefes)\b/.test(s);
 
+  // 0) Yakındaki istasyon: "Mavibahçe'ye yakın metro durağı", "Yaşar Üniversitesi'ne en yakın İZBAN", "Kültürpark yakınında tramvay var mı"
+  if (/\byakin(?:da|inda|indaki|daki|ina)?\b/.test(s) && /\b(metro|izban|banliyo|tramvay|iskele|vapur|istasyon|dura[kg])/.test(s) && !/nasil (?:giderim|gidilir|gidebilirim)/.test(s)) {
+    const turler = [];
+    if (/\bmetro/.test(s)) turler.push("metro");
+    if (/\b(izban|banliyo)/.test(s)) turler.push("izban");
+    if (/\btramvay/.test(s)) turler.push("tramvay");
+    if (/\b(iskele|vapur)/.test(s)) turler.push("vapur");
+    if (!turler.length && /\bistasyon/.test(s)) turler.push("metro", "izban");
+    const TUR_SOZ = ["metro", "metroya", "metrosu", "izban", "banliyo", "tramvay", "tramvaya", "iskele", "iskelesi", "vapur", "istasyon", "istasyonu", "istasyonlari", "durak", "duragi", "duraklari", "duraga", "en", "yakin", "yakinda", "yakinina", "yakininda", "yakinindaki", "yakindaki", "ver", "bul", "listele", "goster", "nerede", "var", "mi", "hangisi"];
+    const sozler = bol(ham);
+    const yakIdx = sozler.findIndex((k) => /^yakin/.test(sade(k)));
+    const parca = (dizi) => yerCikar(dizi.join(" "), TUR_SOZ);
+    const yer = yonelmeAt(parca(sozler.slice(0, yakIdx)) || parca(sozler.slice(yakIdx + 1)));
+    if (yer) {
+      const turAd = { metro: "metro", izban: "İZBAN", tramvay: "tramvay", vapur: "iskele" };
+      return { niyet: "yakin", arac: "durak_ara", yer, turler, ozet: `${yer} yakınındaki ${turler.length ? turler.map((t) => turAd[t]).join(" / ") : "istasyon ve duraklar"}` };
+    }
+  }
+
+  // Varış ekli tek yer: "Yaşar Üniversitesi'ne nasıl giderim?" (nereden yok → konum ya da soru)
+  const gitmek = /\b(nasil (?:giderim|gidilir|gidebilirim|gidiyorum)|yol tarifi|ulasirim)\b/.test(s);
+  const dIdx = kelimeler.findIndex((k) => /'(?:y?[ae]|n[ae])$/iu.test(k) || /(?:s[iu]|s[ıu])n[ae]$/iu.test(k));
+  const ablatif = kelimeler.some(ayrilmaMi);
+  if (gitmek && dIdx >= 0 && !ablatif) {
+    const parcalar = [];
+    for (let j = dIdx; j >= 0 && !DOLGU.has(sade(kelimeler[j])); j--) parcalar.unshift(j === dIdx ? kokAl(kelimeler[j]) : kelimeler[j]);
+    const nereye = yonelmeAt(parcalar.join(" ").trim());
+    if (nereye) return rota("", nereye, hava);
+  }
+
   // 1) Rota: "Bornova'dan Konak'a nasıl giderim", "Bornova Konak rota", "Bornova → Konak"
   const ok = ham.split(/\s*(?:->|→|—|>|\bto\b)\s*/i);
   if (ok.length === 2 && ok[0].length >= 2 && ok[1].length >= 2 && !/eczane|etkinlik/.test(s)) {
@@ -58,10 +94,10 @@ export function komutAnla(girdi) {
     const nereye = yerCikar(ok[1]);
     if (nereden && nereye) return rota(nereden, nereye, hava);
   }
-  const i = kelimeler.findIndex((k, j) => /(?:'|\b)(?:dan|den|tan|ten)$/iu.test(k) && (k.includes("'") || sade(k).length > 6) && j < kelimeler.length - 1);
+  const i = kelimeler.findIndex((k, j) => ayrilmaMi(k) && j < kelimeler.length - 1);
   if (i >= 0 && !/eczane|etkinlik|dura[kg]/.test(s)) {
-    // Kesmesiz yazımda ("bornovadan") ekin sunucu tarafında da çözülmesi için tam kelimeyi koruruz.
-    const kaynak = kelimeler[i].includes("'") ? kokAl(kelimeler[i]) : kelimeler[i];
+    // Kesmesiz yazımda ("bornovadan") ekin sunucu tarafında da çözülmesi için tam kelimeyi koruruz; "-sinden" ise burada atılır.
+    const kaynak = kelimeler[i].includes("'") ? kokAl(kelimeler[i]) : ayrilmaAt(kelimeler[i]);
     const onceki = kelimeler.slice(0, i).filter((k) => !DOLGU.has(sade(k)));
     const ad1 = [...onceki, kaynak].join(" ").trim();
     const sonra = [];
@@ -69,7 +105,7 @@ export function komutAnla(girdi) {
       if (DOLGU.has(sade(k)) || /^(?:hava|aqi)$/.test(sade(k))) break;
       sonra.push(kokAl(k));
     }
-    const nereye = sonra.join(" ").trim();
+    const nereye = yonelmeAt(sonra.join(" ").trim());
     if (ad1 && nereye) return rota(ad1, nereye, hava);
   }
   if (/\b(rota|nasil giderim|nasil gidilir|nasil gidebilirim)\b/.test(s)) {
@@ -113,7 +149,7 @@ export function komutAnla(girdi) {
 }
 
 function rota(nereden, nereye, hava) {
-  return { niyet: "rota", arac: hava ? "ulasim_rota + hava_kalitesi" : "ulasim_rota", nereden, nereye, hava, ozet: `${nereden} → ${nereye}${hava ? " · hava durumuyla" : ""}` };
+  return { niyet: "rota", arac: hava ? "ulasim_rota + hava_kalitesi" : "ulasim_rota", nereden, nereye, hava, ozet: `${nereden || "Nereden?"} → ${nereye}${hava ? " · hava durumuyla" : ""}` };
 }
 
-export const ORNEKLER = ["Bornova'dan Konak'a nasıl giderim?", "Alsancak'ta nöbetçi eczane", "Bornova'da hava nasıl?", "Bu hafta konser var mı?", "35 numaralı otobüs nerede?"];
+export const ORNEKLER = ["Bornova'dan Konak'a nasıl giderim?", "Yaşar Üniversitesi'ne yakın metro durağı", "Alsancak'ta nöbetçi eczane", "Bornova'da hava nasıl?", "Bu hafta konser var mı?", "35 numaralı otobüs nerede?"];

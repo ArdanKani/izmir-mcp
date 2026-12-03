@@ -2,7 +2,7 @@
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { AG_OZET, BEKLEME_VARSAYILAN, TUR_SIMGE, dugumAdi, hatAdi, noktaBul, rotaBul, type Bacak, type Nokta, type Rota } from "../ag.js";
+import { AG_OZET, BEKLEME_VARSAYILAN, TUR_SIMGE, dugumAdi, hatAdi, noktaBul, rotaBul, yakinIstasyonlar, type Bacak, type Nokta, type Rota } from "../ag.js";
 import {
   anlikAralik,
   dkSaat,
@@ -18,7 +18,7 @@ import {
 } from "../canli.js";
 import { IZMIR_API, KAYNAKLAR, bayatNotu, getir } from "../kaynak.js";
 import { hataMetni, izmirSaati, metin, sadelestir, sayi } from "../ortak.js";
-import { GTFS_TARIHI, IZBAN, METRO, durak, durakAra, durakHatlariListesi, istasyonBul, yakinDuraklar, yerBul } from "../veri.js";
+import { GTFS_TARIHI, IZBAN, METRO, durak, durakAra, durakHatlariListesi, istasyonBul, yakinDuraklar, yerBul, yerIsaretiBul } from "../veri.js";
 
 const DURAK_BASI_DK = 2;
 
@@ -249,17 +249,25 @@ export function ulasimAraclari(server: McpServer) {
       title: "ESHOT durağı ara",
       description:
         "Ada göre ESHOT otobüs durağı arar; durak numarasını, konumunu ve o duraktan geçen hatları verir. " +
+        "Ad bir durak değil de bir yerse (semt, üniversite, AVM, hastane; ör. 'Yaşar Üniversitesi', 'Mavibahçe') o yere en yakın " +
+        "otobüs duraklarını ve en yakın metro/İZBAN istasyonu, tramvay durağı ve iskeleyi mesafesiyle verir. " +
         "duraga_yaklasan_otobusler aracı için gereken durak numarasını bulmakta kullan. Çevrimdışı çalışır.",
       inputSchema: { ad: z.string().min(2).describe("Durak adı veya bir kısmı, ör. 'Bornova Metro', 'Alsancak Gar'") },
     },
     async ({ ad }) => {
-      const sonuc = durakAra(ad, 8);
+      // Bilinen bir yer (üniversite, AVM...) adı benzer adlı alakasız duraklara gitmesin: önce yer listesine bak
+      const isaret = yerIsaretiBul(ad);
+      const sonuc = isaret ? [] : durakAra(ad, 8);
       if (!sonuc.length) {
         const yer = yerBul(ad);
-        if (!yer) return hataMetni(`"${ad}" adında durak bulunamadı. Farklı bir yazım dene.`);
+        if (!yer) return hataMetni(`"${ad}" adında durak veya bilinen bir yer bulunamadı. Farklı bir yazım dene.`);
         const yakin = yakinDuraklar(yer.enlem, yer.boylam, 5);
+        const rayli = yakinIstasyonlar(yer.enlem, yer.boylam, ["metro", "izban", "tramvay", "vapur"], 4);
         return metin(
-          `"${ad}" adında durak yok; ${yer.ad} çevresindeki duraklar:\n` +
+          `"${ad}" bir durak adı değil; ${yer.ad} çevresi (kuş uçuşu mesafe, yürüme tahmini):\n` +
+            `Raylı sistem ve iskele:\n` +
+            rayli.map((s) => `• ${TUR_SIMGE[s.tur]} ${s.ad} — ${s.mesafe} m, ~${s.yurumeDk} dk yürüme`).join("\n") +
+            `\nOtobüs durakları:\n` +
             yakin.map((d) => `• ${d.ad} — durak ${d.id}, ${d.mesafe} m, hatlar: ${durakHatlariListesi(d.id).join(", ") || "-"}`).join("\n"),
         );
       }
