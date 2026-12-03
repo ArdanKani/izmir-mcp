@@ -1,0 +1,48 @@
+# Arayüzü (public/) GitHub Pages'te yayınlar: https://ardankani.github.io/izmir-mcp/
+# Canlı veri Render'daki sunucudan gelir; adresi repo değişkeni IZMIR_WEB_URL verir.
+name: GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths: ["public/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  yayinla:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.dagit.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Arayüzü hazırla
+        env:
+          IZMIR_WEB_URL: ${{ vars.IZMIR_WEB_URL }}
+        run: |
+          if [ -z "$IZMIR_WEB_URL" ]; then echo "::error::IZMIR_WEB_URL repo değişkeni eksik"; exit 1; fi
+          cp -r public _site
+          node -e '
+            const fs = require("fs");
+            const url = process.env.IZMIR_WEB_URL.replace(/\/+$/, "");
+            const html = fs.readFileSync("_site/index.html", "utf8");
+            const etiket = `<script>window.IZMIR_API = ${JSON.stringify(url)};</script>\n`;
+            if (!html.includes("<script type=\"module\"")) throw new Error("modül betiği yok");
+            fs.writeFileSync("_site/index.html", html.replace("<script type=\"module\"", etiket + "<script type=\"module\""));
+          '
+          touch _site/.nojekyll
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+      - id: dagit
+        uses: actions/deploy-pages@v4
