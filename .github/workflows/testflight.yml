@@ -49,7 +49,16 @@ jobs:
 
       - name: API anahtarını yaz
         run: |
-          echo "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          # Başlık satırları olmadan yapıştırılmışsa ekle
+          if grep -q "BEGIN PRIVATE KEY" <<<"$ASC_KEY_P8"; then
+            printf '%s
+' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          else
+            printf -- '-----BEGIN PRIVATE KEY-----
+%s
+-----END PRIVATE KEY-----
+' "$(tr -d ' ' <<<"$ASC_KEY_P8")" > "$RUNNER_TEMP/AuthKey.p8"
+          fi
           echo "ASC_KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
 
       - name: Arşivle
