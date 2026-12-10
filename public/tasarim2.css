@@ -1,0 +1,114 @@
+/* İzmir Canlı · Tasarım 2 ("Poppy" yönü, Refero'daki Poppy iOS ekranlarından esinlenildi)
+   Siyaha yakın düz kartlar, cam/bulanıklık yok, tek parlak turuncu vurgu (yalnızca ana düğmeler ve canlı bilgiler),
+   gri hap biçimli seçili sekmeler, nötr gri harita. Yalnızca body.t2 altında çalışır; asıl tasarım hiç değişmez.
+   Aç/kapa: haritadaki tasarım düğmesi veya adreste ?tasarim=2 / ?tasarim=1 (tasarim.js). */
+
+body.t2 {
+  --zemin: #0b0b0c;
+  --zemin-2: #141416;
+  --cam: #141416;
+  --cam-koyu: #111113;
+  --kenar: rgba(255, 255, 255, 0.08);
+  --kenar-2: rgba(255, 255, 255, 0.05);
+  --yazi: #f4f4f5;
+  --soluk: #8e8e93;
+  --nane: #ff6a1f; /* tek vurgu: turuncu */
+  --nane-koyu: #ffffff; /* turuncu üstündeki yazı */
+  --nane-rgb: 255, 106, 31;
+  --gri-hap: #2c2c2f;
+  --gri-hap-2: #3a3a3d;
+  --golge: 0 12px 32px -12px rgba(0, 0, 0, 0.8);
+  --ba: "Inter", system-ui, -apple-system, sans-serif;
+  --govde: "Inter", system-ui, -apple-system, sans-serif;
+  letter-spacing: -0.005em;
+}
+
+/* Cam ve bulanıklık yok: düz, opak kartlar (aynı zamanda harita sürüklenirken daha hafif) */
+body.t2 :is(.cam, .harita-dugme, .acilir, .sekmeler, .komut input, .komut-kutu, .oneri-liste, .kaynak-ozet, .kaynak-kutu, #panel, .ozet-cam, .iz) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Harita: renkleri azaltılmış nötr grafit görünüm. Karo rengi map.js'de (T2_FILTRE) karo başına bir kez uygulanır;
+   tuvale CSS filtresi konmaz, yoksa rota çizgileri ve duraklar da griye döner. */
+body.t2 .harita-telif { background: rgba(11, 11, 12, 0.75); }
+
+/* Üst şerit */
+body.t2 .sekmeler { background: var(--cam); border-color: var(--kenar); border-radius: 999px; padding: 4px; }
+body.t2 .sekmeler button { border-radius: 999px; font-weight: 600; }
+body.t2 .sekmeler button[aria-selected="true"] { background: var(--gri-hap-2); color: #fff; }
+body.t2 .komut input { border-radius: 999px; background: var(--cam); }
+body.t2 .komut input:focus { border-color: rgba(255, 255, 255, 0.25); box-shadow: var(--golge); }
+body.t2 .komut-git { border-radius: 50%; }
+body.t2 .kaynak-ozet { border-radius: 999px; }
+body.t2 .komut-kutu, body.t2 .kaynak-kutu, body.t2 .oneri-liste { background: var(--cam-koyu); }
+body.t2 .komut-ornek:hover, body.t2 .komut-ornek:focus-visible { background: var(--gri-hap); }
+
+/* Panel */
+body.t2 #panel { background: var(--zemin); border-color: var(--kenar); border-radius: 28px; }
+body.t2 .panel-ust h2 { font-weight: 800; font-size: 21px; letter-spacing: -0.03em; }
+body.t2 .ikon-dugme { border-radius: 50%; background: var(--gri-hap); border-color: transparent; }
+body.t2 .kart { background: #18181b; border-color: var(--kenar-2); border-radius: 20px; }
+body.t2 .kart.tikla:hover { background: #1e1e22; border-color: rgba(255, 255, 255, 0.14); }
+body.t2 .kart.sec { border-color: rgba(255, 255, 255, 0.5); box-shadow: none; }
+body.t2 .kart h3 { font-weight: 700; }
+body.t2 .bolum-baslik { font-weight: 700; color: var(--soluk); }
+body.t2 .bolum-baslik::after { background: var(--kenar-2); }
+
+/* Ana düğme: geniş turuncu hap, beyaz yazı (Poppy'deki "Open in Maps") */
+body.t2 .dugme { border-radius: 999px; height: 46px; font-weight: 700; font-size: 14.5px; }
+body.t2 .dugme.ikincil { background: var(--gri-hap); border-color: transparent; }
+body.t2 .rota-git { height: 50px; font-size: 15.5px; }
+
+/* Hap seçiciler (Poppy'deki Driving / Walking / Transit) */
+body.t2 .cip { background: var(--gri-hap); border-color: transparent; color: #c7c7cc; font-weight: 600; }
+body.t2 .cip:hover { color: #fff; border-color: transparent; background: var(--gri-hap-2); }
+body.t2 .cip[aria-pressed="true"] { background: #f4f4f5; color: #0b0b0c; border-color: #f4f4f5; }
+
+/* Ulaşım şekli seçici */
+body.t2 .mod-dugme { background: var(--gri-hap); border-color: transparent; border-radius: 18px; }
+body.t2 .mod-dugme[aria-pressed="true"] { background: #f4f4f5; color: #0b0b0c; box-shadow: none; }
+body.t2 .mod-dugme[aria-pressed="true"] :is(.mod-ust, small) { color: #4a4a4f; }
+
+/* Girdi kutuları */
+body.t2 :is(.arama input[type="text"], .arama input[type="search"], .rota-form input) { background: var(--gri-hap); border-color: transparent; border-radius: 14px; }
+body.t2 :is(.arama input, .rota-form input):focus { border-color: rgba(255, 255, 255, 0.3); }
+body.t2 .rota-form .alan span { color: #0b0b0c; }
+
+/* Rota özeti: düz koyu kart, iri sayı */
+body.t2 .ozet-kart { background: #18181b; border-color: var(--kenar); }
+body.t2 .ozet-kart::after { display: none; }
+body.t2 .ozet-kart .buyuk { font-weight: 800; font-size: 44px; letter-spacing: -0.04em; }
+body.t2 .sure-buyuk, body.t2 .oc-deger { font-weight: 800; }
+
+/* Hat, dakika, rozetler: beyaz/gri; turuncu yalnızca canlı bilgide */
+body.t2 .hat-no { background: #f4f4f5; color: #0b0b0c; border-radius: 9px; font-weight: 800; }
+body.t2 .dk { background: var(--gri-hap); color: #fff; font-weight: 800; }
+body.t2 .dk small { color: var(--soluk); }
+body.t2 .rozet { background: var(--gri-hap); color: #d1d1d6; }
+body.t2 .rozet.petrol, body.t2 .b-canli, body.t2 .mesafe { background: rgba(var(--nane-rgb), 0.16); color: #ff8a4c; }
+body.t2 .b-ikon { border-radius: 50%; }
+body.t2 .bacak + .bacak { border-top-style: solid; border-top-color: var(--kenar-2); }
+
+/* Harita işaretçileri: turuncu üstünde beyaz yazı kuralı burada geçerli değil, renkli zeminde koyu yazı kalsın */
+body.t2 :is(.bus, .pin > span, .uc) { color: #0b0b0c; }
+body.t2 .bus svg { stroke: #0b0b0c; }
+body.t2 :is(.bus, .pin, .uc) { box-shadow: 0 6px 14px -4px rgba(0, 0, 0, 0.8), 0 0 0 2.5px #0b0b0c; }
+body.t2 .durak-isaret { background: #0b0b0c; }
+body.t2 .acilir { background: #18181b; }
+
+/* Alt kartlar */
+body.t2 .ozet-cam { background: var(--cam); border-color: var(--kenar); border-radius: 22px; }
+body.t2 .ozet-cam:hover { background: #1b1b1e; border-color: rgba(255, 255, 255, 0.16); }
+body.t2 .ozet-cam[aria-pressed="true"] { border-color: rgba(255, 255, 255, 0.5); }
+body.t2 .oc-ikon { border-radius: 50%; }
+body.t2 .iz { background: var(--cam-koyu); border-radius: 999px; }
+body.t2 :is(.iz code, .komut-anladim code) { background: var(--gri-hap); color: #ff8a4c; }
+
+/* Pro ekranı ve bildirimler */
+body.t2 .pro-kart, body.t2 .bildirim { background: #18181b; }
+body.t2 .pro-kart button { border-radius: 999px; }
+body.t2 .pro-gecis { border-radius: 999px; }
+
+/* Tasarım değiştirme düğmesi (tasarim.js) */
+.tasarim-dugme { font: 700 12px var(--ba) !important; }

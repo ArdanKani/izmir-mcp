@@ -24,6 +24,8 @@ export interface HavaOlcum {
   OlcumDegeri: string;
 }
 export interface Etkinlik {
+  id?: string;
+  gorselUrl?: string | null;
   ad: string;
   kisaAciklama: string | null;
   aciklama: string | null;

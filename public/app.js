@@ -3,6 +3,9 @@
 
 import { Harita, cizgiKatmani, noktaKatmani } from "./map.js";
 import { ORNEKLER, komutAnla } from "./komut.js";
+import { hakKullan, hakYazisi, proAyarla, proGoster, proMu } from "./pro.js";
+import { ilgiOku, oner, sorulariGoster } from "./ilgi.js";
+import { bildirimKur, izleniyorMu, otobusIzle, vapurHatirlat } from "./bildirim.js";
 import { API, OSM_TELIF, kutuDegeri, kutuyaYaz, oneriBagla, oneriKodu, satirHtml, yerAra, yerGoster } from "./oneri.js";
 
 const $ = (s, k = document) => k.querySelector(s);
@@ -27,6 +30,22 @@ const TUR_RENK = { otobus: "#5FD6C8", metro: "#F2985B", izban: "#B79CFF", tramva
 const TUR_SIMGE = { otobus: "🚌", metro: "🚇", izban: "🚆", tramvay: "🚊", vapur: "⛴️" };
 
 // ---------- API ----------
+bildirimKur((yol, params) => api(yol, params));
+
+// ---------- Bildirim zilleri (Pro) ----------
+const ZIL = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0"/></svg>';
+const zilHtml = (anahtar, veri, etiket) =>
+  `<button type="button" class="zil" data-anahtar="${esc(anahtar)}" data-zil='${esc(JSON.stringify(veri))}' aria-pressed="${izleniyorMu(anahtar)}" title="${esc(etiket)}" aria-label="${esc(etiket)}">${ZIL}</button>`;
+document.addEventListener("click", (e) => {
+  const b = e.target.closest(".zil");
+  if (!b) return;
+  e.stopPropagation();
+  if (!proMu() && !izleniyorMu(b.dataset.anahtar)) return proGoster();
+  const v = JSON.parse(b.dataset.zil);
+  v.tur === "vapur" ? vapurHatirlat(v) : otobusIzle(v);
+});
+addEventListener("bildirim-degisti", () => $$(".zil").forEach((b) => b.setAttribute("aria-pressed", izleniyorMu(b.dataset.anahtar))));
+
 async function api(yol, params = {}, secenek = {}) {
   const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== "")).toString();
   const url = `/api/${yol}${qs ? "?" + qs : ""}`;
@@ -200,6 +219,7 @@ function panelAc(ad) {
 }
 function panelKapat() {
   $("#panel").classList.add("kapali");
+  $("#panel").classList.remove("genis");
   clearInterval(zamanlayici);
   istek++;
   aktif = null;
@@ -217,6 +237,7 @@ function sekmeAc(ad) {
   for (const b of $$(".sekmeler button")) b.setAttribute("aria-selected", String(b.dataset.sekme === ad));
   for (const b of $$(".ozet-cam")) b.setAttribute("aria-pressed", String(b.dataset.sekme === ad));
   panelAc(ad);
+  $("#panel").classList.toggle("genis", ad === "etkinlik");
   gorunum.scrollTop = 0;
   SEKMELER[ad].ac();
 }
@@ -380,19 +401,33 @@ SEKMELER.eczane = {
     );
     d.pinler = pinler;
     harita.sigdir([...(j.konum ? [j.konum] : []), ...j.eczaneler.filter((e) => e.enlem != null)], bosluk());
-    const yol = (e) => (e.enlem != null ? `https://www.google.com/maps/dir/?api=1&destination=${e.enlem},${e.boylam}&travelmode=walking` : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${e.ad} ${e.adres}`)}`);
     sonucKutusu().innerHTML = `${bayatKarti(j)}
       <div class="kart ozet-kart"><div class="buyuk">${j.toplam}</div><div class="et">nöbetçi eczane bugün İzmir'de</div><div class="ad">${esc(j.yer ?? "")} çevresinde en yakın ${j.eczaneler.length}</div></div>
       <div class="liste" id="ecListe">${j.eczaneler
         .map(
           (e, i) => `<div class="kart tikla" data-i="${i}"><div class="satir"><span class="hat-no" style="min-width:34px">${i + 1}</span><div><h3>${esc(e.ad)}</h3><div class="kucuk-yazi soluk">${esc(e.adres)}${e.bolge ? ` · ${esc(e.bolge)}` : ""}</div></div><span class="bosluk"></span>${e.mesafe != null ? `<span class="mesafe">${mesafeYaz(e.mesafe)}</span>` : ""}</div>
-          <div class="satir" style="margin-top:9px;gap:14px"><a class="tel" href="tel:${esc(e.telefon.replace(/\s/g, ""))}">📞 ${esc(e.telefon)}</a><span class="bosluk"></span><a class="tel" href="${esc(yol(e))}" target="_blank" rel="noopener">Yol tarifi ↗</a></div></div>`,
+          <div class="satir" style="margin-top:9px;gap:14px"><a class="tel" href="tel:${esc(e.telefon.replace(/\s/g, ""))}">📞 ${esc(e.telefon)}</a><span class="bosluk"></span>${e.enlem != null ? `<button type="button" class="dugme kucuk" data-yol="${i}">${IKON.yol}Yol tarifi</button>` : ""}</div></div>`,
         )
         .join("")}</div>
       <p class="kucuk-yazi soluk">Mesafeler kuş uçuşudur. Gitmeden önce telefonla teyit etmek iyi olur. Nöbet sabah 08:00'den ertesi sabah 08:00'e kadardır.</p>`;
     $$("#ecListe .kart", gorunum).forEach((k) =>
       k.addEventListener("click", (e) => {
-        if (!e.target.closest("a")) this.sec(Number(k.dataset.i));
+        if (!e.target.closest("a, button")) this.sec(Number(k.dataset.i));
+      }),
+    );
+    // Yol tarifi uygulamanın içinde: Rota sekmesi, B = eczane. Başlangıç: konum kullanıldıysa konum, yoksa aranan semt.
+    $$("[data-yol]", gorunum).forEach((b) =>
+      b.addEventListener("click", () => {
+        const e = j.eczaneler[Number(b.dataset.yol)];
+        Object.assign(D.rota, {
+          nereden: d.konum ? "" : (j.yer ?? d.yer ?? ""),
+          neredenKonum: d.konum ? { enlem: d.konum.enlem, boylam: d.konum.boylam } : null,
+          nereye: `${e.ad} @ ${e.enlem},${e.boylam}`,
+          // Yakınsa yürüme, değilse toplu taşıma; üstteki düğmelerle araba da seçilebilir
+          mod: e.mesafe != null && e.mesafe <= 1200 ? "yuru" : "toplu",
+          hava: false,
+        });
+        sekmeAc("rota");
       }),
     );
   },
@@ -514,18 +549,146 @@ SEKMELER.hava = {
 };
 
 // ===================== ETKİNLİK =====================
+const ETK_IKON = { Konser: "🎵", Tiyatro: "🎭", Sergi: "🖼", Sinema: "🎬", Festival: "🎪", Atölye: "✏️" };
+const NEDEN_AD = { gece: "gece programı" };
+function etkSaat(e) {
+  if (!e.baslangic) return esc(e.tarih);
+  const b = new Date(e.baslangic);
+  const cokGun = e.bitis && e.bitis.slice(0, 10) !== e.baslangic.slice(0, 10);
+  if (cokGun) return esc(e.tarih);
+  return `${b.toLocaleDateString("tr-TR", { day: "numeric", month: "long", weekday: "short" })} · ${b.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })}`;
+}
+function etkKart(e, neden, buyuk = false) {
+  const ikon = ETK_IKON[e.kategoriler[0]] ?? "✨";
+  // Kart, belediyenin Kültürsanat sitesindeki etkinlik ilanına gider (bilet ve ayrıntı orada). Adres: /event/<ad>/<id>, ad kısmı serbest.
+  const ilan = /^[0-9a-f-]{36}$/i.test(e.id ?? "") ? `https://kultursanat.izmir.bel.tr/event/etkinlik/${e.id}` : null;
+  const etiket = ilan ? "a" : "article";
+  return `<${etiket} class="etk-kart${buyuk ? " buyuk" : ""}"${ilan ? ` href="${ilan}" target="_blank" rel="noopener" title="Kültürsanat sitesinde aç"` : ""}>
+    <div class="etk-gorsel">${e.gorsel ? `<img class="etk-arka" src="${esc(e.gorsel)}" alt="" loading="lazy" aria-hidden="true"><img src="${esc(e.gorsel)}" alt="" loading="lazy" data-gorsel>` : ""}<span class="etk-ikon">${ikon}</span><span class="etk-tur">${esc(e.kategoriler.join(" · "))}</span></div>
+    <div class="etk-govde">
+      <h3>${esc(e.ad)}</h3>
+      <div class="etk-bilgi"><span>🗓 ${etkSaat(e)}</span>${e.yer ? `<span>📍 ${esc(e.yer)}</span>` : ""}${e.yas && e.yas !== "Genel izleyici" ? `<span>${esc(e.yas)}</span>` : ""}</div>
+      ${neden?.length ? `<div class="etk-neden">${neden.map((n) => `<span>${esc(NEDEN_AD[n] ?? n)}</span>`).join("")}</div>` : ""}
+      ${buyuk && e.ozet ? `<p class="etk-ozet">${esc(e.ozet)}</p>` : ""}
+      ${ilan ? '<span class="etk-ilan">İlana git · bilet ↗</span>' : ""}
+    </div>
+  </${etiket}>`;
+}
+// Yüklenemeyen etkinlik görselini gizle (ikon görünür kalır)
+document.addEventListener("error", (ev) => ev.target?.matches?.("img[data-gorsel]") && (ev.target.hidden = true), true);
 SEKMELER.etkinlik = {
   ac() {
     const d = D.etkinlik;
     izmirGenel();
     const kat = ["", "Konser", "Tiyatro", "Sergi", "Sinema", "Atölye", "Festival"];
     gorunum.innerHTML = `
-      <div class="cipler">${kat.map((k) => `<button type="button" class="cip" data-k="${k}" aria-pressed="${k === d.kategori}">${k || "Hepsi"}</button>`).join("")}</div>
+      <div id="senin"></div>
+      <div class="bolum-baslik">Tüm etkinlikler</div>
+      <div class="cipler">${kat.map((k) => `<button type="button" class="cip" data-k="${k}" aria-pressed="${k === d.kategori}">${k ? `${ETK_IKON[k]} ${k}` : "Hepsi"}</button>`).join("")}</div>
       <div class="cipler">${[7, 14, 30].map((g) => `<button type="button" class="cip" data-g="${g}" aria-pressed="${g === d.gun}">Önümüzdeki ${g} gün</button>`).join("")}</div>
       <div id="sonuc"></div>`;
     $$(".cip[data-k]", gorunum).forEach((c) => c.addEventListener("click", () => ((d.kategori = c.dataset.k), this.yukle())));
     $$(".cip[data-g]", gorunum).forEach((c) => c.addEventListener("click", () => ((d.gun = Number(c.dataset.g)), this.yukle())));
     this.yukle();
+  },
+  seninIcin(tum) {
+    const kutu = $("#senin", gorunum);
+    if (!kutu) return;
+    const ilgi = ilgiOku();
+    if (!ilgi || ilgi.atlandi) {
+      kutu.innerHTML = `<div class="etk-davet"><div><b>Sana özel öneriler</b><p>4 kısa soru: sevdiğin türler, müzik zevkin, ne zaman ve kiminle çıktığın.</p></div><button type="button" class="dugme" data-ilgi>Başla</button></div>`;
+    } else {
+      const liste = oner(tum, ilgi, 4);
+      const gece = ilgi.tur?.includes("gece");
+      const dans = ilgi.tur?.includes("dans");
+      kutu.innerHTML = `
+        ${dans ? '<div id="dansMekan"></div>' : ""}
+        ${gece ? '<div id="geceMekan"></div>' : ""}
+        <div class="bolum-baslik">Senin için · önümüzdeki 30 gün</div>
+        ${
+          liste.length
+            ? `<div class="etk-izgara senin">${liste.map((x) => etkKart(x.e, x.s.neden, true)).join("")}</div>`
+            : '<div class="durum bos"><h3>Tercihlerine uyan etkinlik bulamadık</h3><p>Önümüzdeki 30 günde belediyenin listesinde seçtiğin türde etkinlik yok. Tercihlerini genişletmeyi dene.</p></div>'
+        }
+        <button type="button" class="dugme ikincil kucuk" data-ilgi>Tercihlerimi değiştir</button>`;
+    }
+    if (ilgi && !ilgi.atlandi && ilgi.tur?.includes("gece")) this.geceMekanlari();
+    if (ilgi && !ilgi.atlandi && ilgi.tur?.includes("dans")) this.dansMekanlari();
+    $("[data-ilgi]", kutu)?.addEventListener("click", () =>
+      sorulariGoster((v) => {
+        if (v && aktif === "etkinlik") this.seninIcin(tum);
+        if (v) kartlariYukle();
+      }),
+    );
+  },
+  /** Gece kulübü, pub ve barlar: OpenStreetMap'teki mekânlar (etkinlik takvimi yok, bunu açıkça yazarız). */
+  async geceMekanlari(hepsi = false) {
+    const kutu = $("#geceMekan", gorunum);
+    if (!kutu) return;
+    const j = D.etkinlik.gece ?? (D.etkinlik.gece = await api("gece"));
+    if (!$("#geceMekan", gorunum)) return;
+    if (!j.ok) {
+      kutu.innerHTML = '<div class="durum bos"><h3>Gece mekânları yüklenemedi</h3><p>Sunucuya ulaşılamadı.</p></div>';
+      return;
+    }
+    const IK = { "Gece kulübü": "🪩", Pub: "🍺", Bar: "🍸" };
+    const liste = hepsi ? j.mekanlar : j.mekanlar.slice(0, 8);
+    const sayi = (t) => j.mekanlar.filter((m) => m.tur === t).length;
+    kutu.innerHTML = `
+      <div class="bolum-baslik">🌙 Gece mekânları · ${sayi("Gece kulübü")} kulüp, ${sayi("Pub")} pub, ${sayi("Bar")} bar</div>
+      <p class="etk-not">Belediyenin açık verisinde gece kulübü etkinlik takvimi yok. İlk 6 kulüp İzmir'in bilinen kulüpleri (elle seçildi), pub ve barlar OpenStreetMap'ten; o geceki program bizde yok. Kulüp ve parti ilanları için aşağıdaki Bugece bağlantısına bak; mekâna tıklayınca kendi Instagram sayfası açılır, o haftanın programı orada. Aşağıdaki önerilerde 20:00 sonrası başlayan konserleri de öne aldık.</p>
+      ${j.geceEtkinlik ? `<a class="gece-etkinlik" href="${esc(j.geceEtkinlik.url)}" target="_blank" rel="noopener"><span>🎧</span><span><b>Bu hafta İzmir'deki kulüp ve parti etkinlikleri</b><small>${esc(j.geceEtkinlik.ad)} · ilan ve bilet</small></span><span class="gece-ok">↗</span></a>` : ""}
+      <div class="gece-izgara">${liste
+        .map(
+          (m) => {
+            // Mekânın kendi Instagram'ı/sitesi OSM'de varsa oraya; yoksa Instagram hesabını bulmak için arama (giriş istemez)
+            const ilan = m.instagram ? `https://www.instagram.com/${encodeURIComponent(m.instagram.replace(/^@|^https?:\/\/(www\.)?instagram\.com\//g, "").replace(/\/$/, ""))}/` : m.site;
+            const ara = `https://www.google.com/search?q=${encodeURIComponent(`${m.ad} İzmir instagram`)}`;
+            const href = ilan ?? ara;
+            const yazi = m.instagram ? "Instagram ↗" : m.site ? `${m.siteAd ?? "Site"} ↗` : "Instagram'da ara ↗";
+            return `<div class="gece-kart"><a class="gece-ana" href="${esc(href)}" target="_blank" rel="noopener" title="${esc(yazi)}"><span class="gece-ikon">${IK[m.tur] ?? "🍸"}</span><span class="gece-bilgi"><b>${esc(m.ad)}</b><small>${esc(m.tur)}${m.yakin ? ` · ${esc(m.yakin)}` : ""}${m.saat ? ` · ${esc(m.saat)}` : ""}</small>${m.not ? `<small class="gece-not">${esc(m.not)}</small>` : ""}<small class="gece-link">${yazi}</small></span></a>
+          <div class="gece-dugmeler"><button type="button" class="dugme kucuk ikincil" data-gece="${j.mekanlar.indexOf(m)}">Yol tarifi</button></div></div>`;
+          },
+        )
+        .join("")}</div>
+      ${!hepsi && j.mekanlar.length > 8 ? `<button type="button" class="dugme ikincil kucuk" id="geceHepsi">Tümünü göster (${j.mekanlar.length})</button>` : ""}
+      <p class="kucuk-yazi soluk">Mekân listesi: ${esc(j.lisans)}, ${esc(j.tarih)} tarihli.</p>`;
+    $("#geceHepsi", kutu)?.addEventListener("click", () => this.geceMekanlari(true));
+    $$("[data-gece]", kutu).forEach((b) =>
+      b.addEventListener("click", () => {
+        const m = j.mekanlar[Number(b.dataset.gece)];
+        Object.assign(D.rota, { nereden: "", neredenKonum: null, nereye: `${m.ad} @ ${m.enlem},${m.boylam}`, mod: "toplu", hava: false });
+        sekmeAc("rota");
+      }),
+    );
+  },
+  /** Latin dans: haftalık salsa/bachata gecesi ve dans okulları (elle seçildi, Instagram hesapları doğrulandı). */
+  async dansMekanlari() {
+    const kutu = $("#dansMekan", gorunum);
+    if (!kutu) return;
+    const j = D.etkinlik.gece ?? (D.etkinlik.gece = await api("gece"));
+    if (!$("#dansMekan", gorunum)) return;
+    if (!j.ok || !j.dans?.length) {
+      kutu.innerHTML = '<div class="durum bos"><h3>Dans mekânları yüklenemedi</h3><p>Sunucuya ulaşılamadı.</p></div>';
+      return;
+    }
+    const IK = { "Latin gecesi": "💃", "Dans okulu": "🕺" };
+    kutu.innerHTML = `
+      <div class="bolum-baslik">💃 Latin dans · salsa, bachata, kizomba</div>
+      <p class="etk-not">Belediye verisinde sosyal dans geceleri yok. Bunlar elle seçilmiş gerçek gece ve okullar; tıklayınca kendi Instagram sayfaları açılır, güncel program ve yer orada.</p>
+      <div class="gece-izgara">${j.dans
+        .map(
+          (m, i) => `<div class="gece-kart"><a class="gece-ana" href="https://www.instagram.com/${encodeURIComponent(m.instagram)}/" target="_blank" rel="noopener" title="Instagram ↗"><span class="gece-ikon">${IK[m.tur] ?? "💃"}</span><span class="gece-bilgi"><b>${esc(m.ad)}</b><small>${esc(m.tur)} · ${esc(m.semt ?? "")}${m.yakin ? ` · ${esc(m.yakin)}` : ""}</small>${m.not ? `<small class="dans-not">${esc(m.not)}</small>` : ""}<small class="gece-link">Instagram ↗</small></span></a>
+          <div class="gece-dugmeler"><button type="button" class="dugme kucuk ikincil" data-dans="${i}">Yol tarifi</button></div></div>`,
+        )
+        .join("")}</div>`;
+    $$("[data-dans]", kutu).forEach((b) =>
+      b.addEventListener("click", () => {
+        const m = j.dans[Number(b.dataset.dans)];
+        Object.assign(D.rota, { nereden: "", neredenKonum: null, nereye: `${m.ad} @ ${m.enlem},${m.boylam}`, mod: "toplu", hava: false });
+        sekmeAc("rota");
+      }),
+    );
   },
   async yukle() {
     const d = D.etkinlik;
@@ -533,26 +696,27 @@ SEKMELER.etkinlik = {
     $$(".cip[data-k]", gorunum).forEach((c) => c.setAttribute("aria-pressed", String(c.dataset.k === d.kategori)));
     $$(".cip[data-g]", gorunum).forEach((c) => c.setAttribute("aria-pressed", String(Number(c.dataset.g) === d.gun)));
     sonucKutusu().innerHTML = iskelet(4);
-    const j = await api("etkinlik", { gun: d.gun, kategori: d.kategori });
+    // Öneri için 30 günün tamamı bir kez alınır; tür ve gün süzmesi tarayıcıda yapılır
+    const j = await api("etkinlik", { gun: 30, adet: 80 });
     if (no !== istek || aktif !== "etkinlik") return;
     iz(j, ARAC.etkinlik);
     if (!j.ok) {
+      $("#senin", gorunum).innerHTML = "";
       sonucKutusu().innerHTML = hataKarti(j);
       tekrarBagla(() => this.yukle());
       return;
     }
+    this.seninIcin(j.etkinlikler);
+    const sinir = new Date(Date.now() + d.gun * 86_400_000).toISOString().slice(0, 10);
+    const liste = j.etkinlikler.filter((e) => (!e.baslangic || e.baslangic.slice(0, 10) <= sinir) && (!d.kategori || e.kategoriler.includes(d.kategori)));
     sonucKutusu().innerHTML = `${bayatKarti(j)}
-      <div class="kart ozet-kart"><div class="buyuk">${j.toplam}</div><div class="et">etkinlik · İzmir Büyükşehir Belediyesi</div><div class="ad">${d.kategori || "Tüm türler"} · önümüzdeki ${j.gun} gün</div></div>
+      <div class="etk-sayac"><b>${liste.length}</b> etkinlik · ${d.kategori || "tüm türler"} · önümüzdeki ${d.gun} gün <span class="soluk">· İzmir Büyükşehir Belediyesi</span></div>
       ${
-        j.etkinlikler.length
-          ? `<div class="liste">${j.etkinlikler
-              .map(
-                (e) => `<div class="kart"><h3>${esc(e.ad)}</h3><div class="satir" style="flex-wrap:wrap;gap:5px;margin:6px 0">${e.kategoriler.map((k) => `<span class="rozet petrol">${esc(k)}</span>`).join("")}<span class="rozet">🗓 ${esc(e.tarih)}</span>${e.yas ? `<span class="rozet">${esc(e.yas)}</span>` : ""}</div>${e.ozet ? `<div class="kucuk-yazi soluk">${esc(e.ozet)}</div>` : ""}</div>`,
-              )
-              .join("")}</div>${j.toplam > j.etkinlikler.length ? `<p class="kucuk-yazi soluk">İlk ${j.etkinlikler.length} etkinlik gösteriliyor.</p>` : ""}`
+        liste.length
+          ? `<div class="etk-izgara">${liste.map((e) => etkKart(e)).join("")}</div>`
           : '<div class="durum bos"><h3>Bu aralıkta etkinlik yok</h3><p>Gün sayısını artırmayı veya türü "Hepsi" yapmayı dene.</p></div>'
       }
-      <p class="kucuk-yazi soluk">Tarih, bir sonraki seansı gösterir; sergiler aralık boyunca açıktır. Mekân bilgisi bu veri setinde ayrı bir alan olarak yok.</p>`;
+      <p class="kucuk-yazi soluk">Tarih, bir sonraki seansı gösterir; sergiler aralık boyunca açıktır. Mekân, açıklamada yazıyorsa gösterilir.</p>`;
   },
   yenile() {
     this.yukle();
@@ -718,9 +882,9 @@ SEKMELER.durak = {
           ? `<div class="liste">${j.otobusler
               .slice(0, 8)
               .map(
-                (o) => `<div class="kart"><div class="satir"><span class="hat-no">${esc(o.hat)}</span><div><h3>${esc(o.hatAdi)}</h3><div class="kucuk-yazi soluk">${o.kalanDurak} durak uzakta${o.engelli ? " · ♿ erişilebilir" : ""}${o.bisiklet ? " · 🚲 aparatlı" : ""}</div></div><span class="bosluk"></span><div class="dk">~${o.dk}<small>DK</small></div></div></div>`,
+                (o) => `<div class="kart"><div class="satir"><span class="hat-no">${esc(o.hat)}</span><div><h3>${esc(o.hatAdi)}</h3><div class="kucuk-yazi soluk">${o.kalanDurak} durak uzakta${o.engelli ? " · ♿ erişilebilir" : ""}${o.bisiklet ? " · 🚲 aparatlı" : ""}</div></div><span class="bosluk"></span><div class="dk">~${o.dk}<small>DK</small></div>${zilHtml(`otobus:${x.id}:${o.otobusId}`, { tur: "otobus", durakId: x.id, durakAd: x.ad, otobusId: o.otobusId, hat: o.hat, kalanDurak: o.kalanDurak }, `${o.hat} yaklaşınca haber ver`)}</div></div>`,
               )
-              .join("")}</div><p class="kucuk-yazi soluk">Süre, kalan durak sayısının yaklaşık değeridir (durak başı ~2 dk); trafiğe göre değişir.</p>`
+              .join("")}</div><p class="kucuk-yazi soluk">Süre, kalan durak sayısının yaklaşık değeridir (durak başı ~2 dk); trafiğe göre değişir. 🔔 ile otobüs 2 durak kalınca haber alırsın (Pro, sayfa açıkken).</p>`
           : '<div class="durum bos"><h3>Şu an yaklaşan otobüs yok</h3><p>Gece saatlerinde veya seferler arasındaysa liste boş olabilir.</p></div>'
       }`;
   },
@@ -730,7 +894,7 @@ SEKMELER.durak = {
 };
 
 // ===================== ROTA =====================
-D.rota = { nereden: "Bornova", neredenKonum: null, nereye: "Konak", hava: true, sec: 0 };
+D.rota = { nereden: "Bornova", neredenKonum: null, nereye: "Konak", hava: true, sec: 0, mod: "toplu" };
 const KONUM_YAZI = "📍 Konumum";
 SEKMELER.rota = {
   ac() {
@@ -801,8 +965,15 @@ SEKMELER.rota = {
       d.sec = 0;
       sonucKutusu().innerHTML = iskelet(3);
     }
-    const [j, hv] = await Promise.all([api("rota", { nereden, nereye: d.nereye }), d.hava ? api("hava", { yer: d.nereye }) : Promise.resolve(null)]);
+    // Toplu taşıma, araba (OSRM) ve hava aynı anda istenir; araba servisi çökerse toplu taşıma yine gösterilir
+    const [j, hv, ar] = await Promise.all([
+      api("rota", { nereden, nereye: d.nereye }),
+      d.hava ? api("hava", { yer: d.nereye }) : Promise.resolve(null),
+      sessiz && d.arabaSon?.ok && d.arabaAnahtar === `${nereden}|${d.nereye}` ? Promise.resolve(d.arabaSon) : api("araba", { nereden, nereye: d.nereye }),
+    ]);
     if (no !== istek || aktif !== "rota") return;
+    d.arabaSon = ar;
+    d.arabaAnahtar = `${nereden}|${d.nereye}`;
     if (!j.ok) {
       iz(j, ARAC.rota);
       haritayiTemizle();
@@ -824,6 +995,8 @@ SEKMELER.rota = {
     const birlesik = { ...j, arac: hv ? `${ARAC.rota} + ${ARAC.hava}` : ARAC.rota, kaynaklar: [...(j.kaynaklar ?? [])] };
     if (hv?.ok) birlesik.kaynaklar.push(...(hv.kaynaklar ?? []));
     else if (hv) birlesik.kaynaklar.push({ ad: hv.kaynakAdi ?? "Hava servisi", durum: "hata", yasSn: 0 });
+    if (ar?.ok) ((birlesik.arac += " + arac_rotasi"), birlesik.kaynaklar.push(...(ar.kaynaklar ?? [])));
+    else if (ar) birlesik.kaynaklar.push({ ad: "OSRM araç rotası (OpenStreetMap)", durum: "hata", yasSn: 0 });
     birlesik._url = j._url;
     birlesik._ms = (j._ms ?? 0) + (hv?._ms ?? 0);
     delete birlesik.sureMs;
@@ -853,9 +1026,11 @@ SEKMELER.rota = {
     if (j.kullanilamayan?.length) bilgiler.push(`Şu an kullanılamayan seçenekler: ${j.kullanilamayan.map(esc).join("; ")}.`);
     for (const u of j.uyarilar ?? []) bilgiler.push(esc(u.replace(/^⚠️\s*/, "")));
     const bilgiKart = bilgiler.length ? `<div class="durum bayat"><h3>Dikkat</h3><p>${bilgiler.join("<br>")}</p></div>` : "";
+    const modBar = this.modCubugu(j, s);
+    if (d.mod === "araba" || d.mod === "yuru") return this.digerMod(modBar, sessiz);
     if (!s) {
       haritayiTemizle();
-      sonucKutusu().innerHTML = `${bilgiKart}<div class="durum bos"><h3>Şu an çalışan bir seçenek yok</h3><p>${esc(j.nereden.ad)} ile ${esc(j.nereye.ad)} arasında en fazla bir aktarmayla uygun bir toplu taşıma bulunamadı. Gece saatlerinde seferler bitmiş olabilir; Konak, Halkapınar veya Bornova Metro üzerinden iki ayrı rota da deneyebilirsin.</p></div>`;
+      sonucKutusu().innerHTML = `${modBar}${bilgiKart}<div class="durum bos"><h3>Şu an çalışan bir seçenek yok</h3><p>${esc(j.nereden.ad)} ile ${esc(j.nereye.ad)} arasında en fazla bir aktarmayla uygun bir toplu taşıma bulunamadı. Gece saatlerinde seferler bitmiş olabilir; Konak, Halkapınar veya Bornova Metro üzerinden iki ayrı rota da deneyebilirsin.</p></div>`;
       return;
     }
     this.harita(s, j, sessiz);
@@ -872,7 +1047,8 @@ SEKMELER.rota = {
         const birim = b.tur === "otobus" || b.tur === "tramvay" ? "durak" : b.tur === "vapur" ? "" : "istasyon";
         const not = b.not ? `<span class="b-canli ${b.uyari ? "tahmin" : ""}">${esc(b.not)}</span>` : "";
         const uyari = b.uyari ? `<div class="kucuk-yazi" style="color:var(--uyari);margin-top:4px">${esc(b.uyari.replace(/^⚠️\s*/, ""))}</div>` : "";
-        return `${aktar}<div class="bacak" style="--c:${renk}"><div class="b-ikon">${TUR_SIMGE[b.tur] ?? "•"}</div><div><div class="b-hat">${esc(b.hat)}</div><div class="b-yol">${esc(b.binis.ad)} → ${esc(b.inis.ad)}</div><div class="b-yol">${birim ? `${b.durakSayisi} ${birim} · ` : ""}~${b.surusDk} dk · biniş ~${esc(b.binisSaat)}</div>${not}${uyari}</div></div>`;
+        const zil = b.tur === "vapur" && /^\d{1,2}:\d{2}$/.test(b.binisSaat ?? "") ? zilHtml(`vapur:${b.binis.ad}:${b.binisSaat}`, { tur: "vapur", hat: b.hat, iskele: b.binis.ad, saat: b.binisSaat }, "Kalkıştan 10 dk önce hatırlat") : "";
+        return `${aktar}<div class="bacak" style="--c:${renk}"><div class="b-ikon">${TUR_SIMGE[b.tur] ?? "•"}</div><div><div class="b-hat">${esc(b.hat)}</div><div class="b-yol">${esc(b.binis.ad)} → ${esc(b.inis.ad)}</div><div class="b-yol">${birim ? `${b.durakSayisi} ${birim} · ` : ""}~${b.surusDk} dk · biniş ~${esc(b.binisSaat)}</div>${not}${uyari}</div>${zil}</div>`;
       })
       .join("");
     const secenekListe = j.secenekler
@@ -902,7 +1078,7 @@ SEKMELER.rota = {
       }
     }
     const nerede = sessiz ? gorunum.scrollTop : 0;
-    sonucKutusu().innerHTML = `${bilgiKart}
+    sonucKutusu().innerHTML = `${modBar}${bilgiKart}
       <div class="kart ozet-kart"><div class="satir"><div><div class="buyuk">${s.toplamDk}<span style="font-size:16px;font-weight:600"> dk</span></div><div class="et">varış ~${esc(s.varis)} · ${aktarmaYazi}</div></div><span class="bosluk"></span>${durumRozeti(rotaKaynaklari, `canlı · ${esc(j.rotaSaati)}`, `kısmen tahmini · ${esc(j.rotaSaati)}`)}</div><div class="ad">${esc(j.nereden.ad)} → ${esc(j.nereye.ad)}</div></div>
       <div class="bolum-baslik">Yolculuk adımları</div>
       <div class="kart" id="adimlar">${s.yurumeBasDk > 0 ? `<div class="yuru">🚶 ~${s.yurumeBasDk} dk yürü · ${esc(s.bacaklar[0].binis.ad)}</div>` : ""}${bacaklar}${s.yurumeSonDk > 0 ? `<div class="yuru">🚶 İndikten sonra ~${s.yurumeSonDk} dk yürü</div>` : ""}</div>
@@ -913,10 +1089,82 @@ SEKMELER.rota = {
     $$("[data-tekrar]", gorunum).forEach((b) => b.addEventListener("click", () => this.yukle()));
     if (sessiz) gorunum.scrollTop = nerede;
   },
+  /** Üstteki ulaşım şekli seçici: toplu taşıma / araba / yürüyerek, her birinin süresiyle. */
+  modCubugu(j, s) {
+    const d = D.rota;
+    const ar = d.arabaSon;
+    const sureYaz = (dk) => (dk >= 60 ? `${Math.floor(dk / 60)} sa${dk % 60 ? ` ${dk % 60} dk` : ""}` : `${dk} dk`);
+    const turler = s ? [...new Set(s.bacaklar.map((b) => TUR_SIMGE[b.tur] ?? ""))].join(" ") : "";
+    const btn = (mod, ikon, ad, deger, alt) =>
+      `<button type="button" class="mod-dugme" data-mod="${mod}" aria-pressed="${(d.mod || "toplu") === mod}"><span class="mod-ust">${ikon} ${ad}</span><b>${deger}</b><small>${alt}</small></button>`;
+    return `<div class="mod-sec" role="group" aria-label="Ulaşım şekli">
+      ${btn("toplu", "🚌", "Toplu taşıma", s ? sureYaz(s.toplamDk) : "—", s ? `${turler} · ${s.aktarma ? `${s.aktarma} aktarma` : "aktarmasız"}` : "şu an sefer yok")}
+      ${btn("araba", "🚗", "Araba", ar?.ok ? sureYaz(ar.sureDk) : "—", ar?.ok ? `${(ar.mesafeM / 1000).toLocaleString("tr-TR", { maximumFractionDigits: 1 })} km · trafiksiz` : "veri yok")}
+      ${btn("yuru", "🚶", "Yürüyerek", ar?.ok || ar?.yuruDk ? sureYaz(ar.yuruDk) : j ? sureYaz(Math.max(1, Math.round((mesafeKm(j.nereden, j.nereye) * 1300) / 75))) : "—", "tahmini")}
+    </div>`;
+  },
+  /** Araba veya yürüyerek seçiliyken: OSRM yolu (araba) ya da kuş uçuşu çizgi (yürüme). */
+  digerMod(modBar, sessiz) {
+    const d = D.rota;
+    const j = d.son;
+    const ar = d.arabaSon;
+    const A = j.nereden;
+    const B = j.nereye;
+    const simdi = Date.now();
+    const saat = (dk) => new Date(simdi + dk * 60_000).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+    const toplu = j.secenekler[0];
+    haritayiTemizle();
+    const uclar = () => {
+      isaretciEkle({ enlem: A.enlem, boylam: A.boylam, html: '<div class="uc" style="--c:#5FD6C8">A</div>', ofset: "orta", z: 6 });
+      isaretciEkle({ enlem: B.enlem, boylam: B.boylam, html: '<div class="uc" style="--c:#F2985B">B</div>', ofset: "orta", z: 6 });
+    };
+    const karsilastir = toplu ? `<p class="kucuk-yazi soluk">Toplu taşımayla ~${toplu.toplamDk} dk (${toplu.bacaklar.map((b) => `${TUR_SIMGE[b.tur] ?? ""} ${esc(b.kod)}`).join(" → ")}).</p>` : "";
+    let govde;
+    if (d.mod === "araba") {
+      if (!ar?.ok) {
+        uclar();
+        govde = `<div class="durum"><h3>Araç rotası alınamadı</h3><p>${esc(ar?.hata ?? "OSRM araç rotası servisi şu an yanıt vermiyor.")} Süre uydurmuyoruz; toplu taşıma seçeneğine bakabilirsin.</p><button type="button" class="dugme kucuk" data-tekrar>Tekrar dene</button></div>`;
+      } else {
+        katmanEkle(cizgiKatmani([{ noktalar: ar.yol, renk: "#4C8DFF", kalinlik: 6 }]));
+        uclar();
+        if (!sessiz) harita.sigdir([A, B, ...ar.yol], bosluk());
+        const km = (ar.mesafeM / 1000).toLocaleString("tr-TR", { maximumFractionDigits: 1 });
+        govde = `<div class="kart ozet-kart"><div class="satir"><div><div class="buyuk">${ar.sureDk}<span style="font-size:16px;font-weight:600"> dk</span></div><div class="et">arabayla · ${km} km · varış ~${saat(ar.sureDk)}</div></div><span class="bosluk"></span><span class="rozet">trafiksiz tahmin</span></div><div class="ad">${esc(A.ad)} → ${esc(B.ad)}</div></div>
+          <div class="durum bos"><h3>Bu süreye trafik dahil değil</h3><p>OpenStreetMap yol ağı ve hız sınırlarından hesaplanır. Akşam ve sabah yoğunluğunda daha uzun sürebilir; park yeri aramak da dahil değil.</p></div>
+          ${karsilastir}`;
+      }
+    } else {
+      katmanEkle(cizgiKatmani([{ noktalar: [A, B], renk: "#9AA8AD", kalinlik: 4 }]));
+      uclar();
+      if (!sessiz) harita.sigdir([A, B], bosluk());
+      const dk = ar?.yuruDk ?? Math.max(1, Math.round((mesafeKm(A, B) * 1300) / 75));
+      const m = ar?.yuruMesafeM ?? Math.round(mesafeKm(A, B) * 1300);
+      govde = `<div class="kart ozet-kart"><div class="satir"><div><div class="buyuk">${dk >= 60 ? `${Math.floor(dk / 60)}<span style="font-size:16px;font-weight:600"> sa</span> ${dk % 60}` : dk}<span style="font-size:16px;font-weight:600"> dk</span></div><div class="et">yürüyerek · ~${(m / 1000).toLocaleString("tr-TR", { maximumFractionDigits: 1 })} km · varış ~${saat(dk)}</div></div><span class="bosluk"></span><span class="rozet">tahmini</span></div><div class="ad">${esc(A.ad)} → ${esc(B.ad)}</div></div>
+        <div class="durum bos"><h3>Kaba bir tahmin</h3><p>Kuş uçuşu mesafenin 1,3 katı ve dakikada ~75 m yürüyüşle hesaplandı. Haritadaki çizgi yolu değil, iki noktayı gösterir.</p></div>
+        ${dk > 45 ? '<p class="kucuk-yazi" style="color:var(--uyari)">Yürümek için uzun bir mesafe; toplu taşıma veya araba daha uygun olabilir.</p>' : ""}
+        ${karsilastir}`;
+    }
+    sonucKutusu().innerHTML = `${modBar}${govde}`;
+    $$("[data-tekrar]", gorunum).forEach((b) => b.addEventListener("click", () => ((d.arabaSon = null), this.yukle())));
+  },
   yenile() {
     this.yukle({ sessiz: true });
   },
 };
+// Ulaşım şekli düğmeleri (rota sonucu her çizildiğinde yeniden oluşur; tek dinleyici yeter)
+gorunum.addEventListener("click", (e) => {
+  const b = e.target.closest(".mod-dugme");
+  if (!b || aktif !== "rota" || !D.rota.son) return;
+  D.rota.mod = b.dataset.mod;
+  SEKMELER.rota.goster();
+});
+// İki nokta arası kuş uçuşu km
+function mesafeKm(a, b) {
+  const r = Math.PI / 180;
+  const x = (b.boylam - a.boylam) * r * Math.cos(((a.enlem + b.enlem) / 2) * r);
+  const y = (b.enlem - a.enlem) * r;
+  return Math.sqrt(x * x + y * y) * 6371;
+}
 
 // ===================== KAYNAK DURUMU =====================
 let derece = null;
@@ -1004,12 +1252,14 @@ function kartYaz(sekme, j, deger, alt, renk) {
   altEl.textContent = alt + eskiMi;
 }
 async function kartlariYukle() {
-  const [o, e, h, t] = await Promise.all([api("otobus", { hat: "35" }), api("eczane", { yer: "Konak", adet: 1 }), api("hava", { yer: "Alsancak" }), api("etkinlik", { gun: 7 })]);
+  const [o, e, h, t] = await Promise.all([api("otobus", { hat: "35" }), api("eczane", { yer: "Konak", adet: 1 }), api("hava", { yer: "Alsancak" }), api("etkinlik", { gun: 7, adet: 80 })]);
   kartYaz("otobus", o, `${o.otobusler?.length ?? 0}<small>otobüs</small>`, `Hat 35 · ${o.hatAdi ? baslik(o.hatAdi) : "canlı konum"}`);
   kartYaz("eczane", e, `${e.toplam}<small>bugün</small>`, e.eczaneler?.[0] ? `Konak'a en yakın: ${e.eczaneler[0].ad}` : "nöbetçi eczane");
   const ist = h.ok ? (h.istasyonlar.find((x) => x.ad === h.yakinIstasyon) ?? h.istasyonlar[0]) : null;
   kartYaz("hava", h, `${ist?.aqi ?? "–"}<small>${esc(ist?.yorum ?? "veri yok")}</small>`, h.ok ? `${h.yakinIstasyon}${h.havaDurumu ? ` · ${Math.round(h.havaDurumu.derece)}°` : ""}` : "", aqiRenk(ist?.aqi));
-  kartYaz("etkinlik", t, `${t.toplam}<small>etkinlik · 7 gün</small>`, t.etkinlikler?.[0]?.ad ?? "yaklaşan etkinlik yok");
+  const ilgi = ilgiOku();
+  const sana = ilgi && !ilgi.atlandi && t.ok ? oner(t.etkinlikler, ilgi, 1)[0] : null;
+  kartYaz("etkinlik", t, `${t.toplam}<small>etkinlik · 7 gün</small>`, sana ? `Sana: ${sana.e.ad}` : (t.etkinlikler?.[0]?.ad ?? "yaklaşan etkinlik yok"));
   if (h.ok && h.havaDurumu) {
     derece = h.havaDurumu.derece;
     derecePill();
@@ -1029,32 +1279,56 @@ function komutKutuAc(html, sureMs = 0) {
 }
 function ornekler(baslik = "Şunları deneyebilirsin") {
   komutKutuAc(
-    `<h4>${esc(baslik)}</h4>${ORNEKLER.map((o) => `<button type="button" class="komut-ornek">${esc(o)}</button>`).join("")}<p class="kucuk-yazi soluk" style="margin:6px 8px 2px">Bu kutu kural tabanlıdır: yapay zekâ çağırmaz, ücretsiz çalışır. Serbest sohbet için bir dil modeli gerekir; o projenin ayrı, ücretli son adımıdır.</p>`,
+    `<h4>${esc(baslik)}</h4>${ORNEKLER.map((o) => `<button type="button" class="komut-ornek">${esc(o)}</button>`).join("")}<p class="kucuk-yazi soluk" style="margin:6px 8px 2px">Bu kutu kural tabanlıdır: yapay zekâ çağırmaz, ücretsiz çalışır. Serbest sohbet için bir dil modeli gerekir; o projenin ayrı, ücretli son adımıdır.</p><div class="pro-satir"><span>${hakYazisi()}</span><button type="button" class="pro-gecis">${proMu() ? "Pro'dan çık" : "Pro'ya geç"}</button></div>`,
   );
   $$(".komut-ornek", komutKutu).forEach((b) => b.addEventListener("click", () => ((komutGiris.value = b.textContent), komutCalistir(b.textContent))));
+  $(".pro-gecis", komutKutu).addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (proMu()) {
+      proAyarla(false);
+      ornekler(baslik);
+    } else {
+      komutKutu.hidden = true;
+      proGoster();
+    }
+  });
 }
 function komutCalistir(metin) {
   const r = komutAnla(metin);
   if (!r) {
     ornekler("Bunu anlayamadım");
-    komutKutu.insertAdjacentHTML("afterbegin", `<div class="komut-anladim komut-yok" style="margin-bottom:6px"><div><b>"${esc(metin)}"</b> için bir araç eşleştiremedim.</div><p>Uydurma cevap vermek yerine söylüyorum. Rota, eczane, hava, etkinlik, otobüs hattı veya durak sorabilirsin.</p></div>`);
+    komutKutu.insertAdjacentHTML("afterbegin", `<div class="komut-anladim komut-yok" style="margin-bottom:6px"><div><b>"${esc(metin)}"</b> için bir araç eşleştiremedim.</div><p>Uydurma cevap vermek yerine söylüyorum. Şöyle sorabilirsin: "Konak'a nasıl giderim", "Bornova'dan Alsancak'a arabayla", "yakınımdaki eczane", "yarın hava", "bu akşam konser", "35 nerede", "en yakın metro".</p></div>`);
     return;
   }
-  komutKutuAc(`<div class="komut-anladim"><div>Anladım: <b>${esc(r.ozet)}</b></div><div>Çağrılan MCP aracı: <code>${esc(r.arac)}</code></div></div>`, 6000);
+  // Selamlaşma: hak harcamaz, araç çağırmaz
+  if (r.niyet === "selam") {
+    komutKutuAc(`<div class="komut-anladim"><div><b>Merhaba!</b> Ben kural tabanlı bir asistanım; İzmir'de ulaşım, eczane, hava ve etkinlik sorularını anlarım.</div><p>Ör. "Karşıyaka'dan Konak'a nasıl giderim", "arabayla Bornova'ya kaç dakika", "bu akşam ne yapsam".</p></div>`, 8000);
+    return;
+  }
+  // Nöbetçi eczane acil olabileceği için hak harcamaz
+  if (r.niyet !== "eczane" && !hakKullan()) {
+    komutKutu.hidden = true;
+    komutGiris.blur();
+    proGoster();
+    return;
+  }
+  komutKutuAc(`<div class="komut-anladim"><div>Anladım: <b>${esc(r.ozet)}</b></div><div>Çağrılan MCP aracı: <code>${esc(r.arac)}</code></div><div class="kucuk-yazi soluk">${hakYazisi()}</div></div>`, 6000);
   switch (r.niyet) {
     case "rota":
-      Object.assign(D.rota, { nereden: r.nereden, neredenKonum: null, nereye: r.nereye, hava: true });
+      Object.assign(D.rota, { nereden: r.nereden, neredenKonum: null, nereye: r.nereye, hava: true, mod: r.mod || "toplu" });
       sekmeAc("rota");
       break;
     case "eczane":
       Object.assign(D.eczane, { konum: null, konumAdi: false });
       if (r.yer) D.eczane.yer = r.yer;
       sekmeAc("eczane");
+      if (r.konum) $("#konumum")?.click();
       break;
     case "hava":
       Object.assign(D.hava, { konum: null, konumAdi: false });
       if (r.yer) D.hava.yer = r.yer;
       sekmeAc("hava");
+      if (r.konum) $("#konumum")?.click();
       break;
     case "etkinlik":
       Object.assign(D.etkinlik, { kategori: r.kategori, gun: [7, 14, 30].includes(r.gun) ? r.gun : 7 });
@@ -1068,7 +1342,11 @@ function komutCalistir(metin) {
     case "yakin":
       Object.assign(D.durak, { ad: r.yer, son: null, secili: null });
       sekmeAc("durak");
-      SEKMELER.durak.yakin(r.yer, r.turler);
+      if (r.konum)
+        konumAl()
+          .then((k) => (benGoster(k), SEKMELER.durak.yakin(`Konumum @ ${k.enlem.toFixed(5)},${k.boylam.toFixed(5)}`, r.turler)))
+          .catch((e) => (sonucKutusu().innerHTML = `<div class="durum bos"><h3>Konum alınamadı</h3><p>${esc(e.message)} Bir yer adıyla sor, ör. "Konak'a yakın ${r.turler[0] === "vapur" ? "iskele" : "metro"}".</p></div>`));
+      else SEKMELER.durak.yakin(r.yer, r.turler);
       break;
     case "otobus":
       D.otobus.hat = r.hat;
@@ -1157,4 +1435,10 @@ document.addEventListener("keydown", (e) => e.key === "Escape" && panelAcik() &&
   const url = new URLSearchParams(location.search);
   if (url.get("q")) ((komutGiris.value = url.get("q")), komutCalistir(url.get("q")));
   else if (SEKMELER[url.get("sekme")]) sekmeAc(url.get("sekme"));
+  // İlk girişte kişisel sorular (bir kez; ?ilgi=0 göstermez, ?ilgi=sifirla yeniden sorar)
+  else if (!ilgiOku() && url.get("ilgi") !== "0")
+    setTimeout(() => sorulariGoster((v) => {
+      if (v) sekmeAc("etkinlik");
+      kartlariYukle();
+    }), 700);
 })();

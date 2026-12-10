@@ -47,6 +47,7 @@ export const KAYNAKLAR = {
   vapur: "İZDENİZ vapur sefer servisi",
   havaDurumu: "Open-Meteo hava durumu servisi",
   photon: "Photon yer arama (OpenStreetMap)",
+  araba: "OSRM araç rotası (OpenStreetMap)",
 } as const;
 export type KaynakAdi = keyof typeof KAYNAKLAR;
 

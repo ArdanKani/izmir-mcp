@@ -172,6 +172,12 @@ npm run web:demo     # aynısı + kaynak kapatma düğmeleri (demo için)
 - **Alt kartlar:** otobüs, nöbetçi eczane, hava kalitesi ve etkinlik için tek bakışta özet. Karta tıklayınca ilgili panel açılır.
 - **"Nereden geldi?" satırı:** her sonucun altında hangi MCP aracının, hangi kaynaktan, kaç ms'de cevap verdiğini gösterir.
 - **Kaynak paneli** (sağ üst, "İzmir Canlı · 11/11 kaynak"; 10 veri kaynağı + Photon yer arama): `kaynak_durumu` gibi çalışır. Bir kaynak çökerse kartta "Veri yok" veya "eski veri" rozeti görünür, sayfa bozulmaz. `web:demo` modunda her kaynak için **Normal**, **Önbellek** (canlı servis düştü, eski veri gösterilir) ve **Kapalı** (hiç veri yok) düğmeleri vardır.
+- **Ücretsiz / Pro (demo):** komut kutusunda 3 soru ücretsiz, sonra örnek Pro ekranı (5 $/ay; ödeme alınmaz). Harita, sekmeler ve nöbetçi eczane her zaman ücretsiz.
+- **Bildirimler (Pro):** duraktaki yaklaşan otobüslerde 🔔 ile otobüs 2 durak kalınca, rotadaki vapur bacağında kalkıştan 10 dk önce haber verilir. Sayfa açıkken çalışır; tarayıcı izin verirse sistem bildirimi de çıkar.
+- **Kişiye özel etkinlikler:** ilk girişte 4 kısa soru (sevdiğin türler, müzik, zaman, kiminle) sorulur; Etkinlik sekmesinde "Senin için" bölümü belediyenin gerçek listesinden uygun konser, tiyatro ve diğer etkinlikleri neden önerildiğiyle gösterir. Cevaplar yalnızca tarayıcıda kalır (`?ilgi=sifirla` yeniden sorar). Gece kulübü etkinlikleri açık veride olmadığı için önerilmez; yerine geç saatli konserler öne alınır.
+- **Gece mekânları:** "Gece hayatı" seçenler için OpenStreetMap'teki gece kulübü, pub ve barlar (`data/gece.json`, © OpenStreetMap katkıda bulunanlar, ODbL) listelenir. Belediye verisinde gece etkinliği olmadığı için program bilgisi gösterilmez; mekâna tıklayınca Instagram hesabı veya sitesi açılır (bilinmiyorsa Instagram'da aranır). Etkinlik kartlarına tıklayınca belediyenin Kültürsanat sitesindeki ilan ve bilet sayfası açılır.
+- **Araba ve yürüme:** Rota sonucunun üstünde toplu taşıma, araba ve yürüyerek süreleri yan yana görünür. Araba süresi OSRM'den (OpenStreetMap yol ağı) gelir ve trafiği içermez; yürüme süresi kaba bir tahmindir. Eczanedeki "Yol tarifi" artık uygulamanın içinde rota çizer.
+- **Tasarım:** siyah zeminli, cam efektsiz, tek turuncu vurgulu sade görünüm (`tasarim2.css`).
 - Mobilde de çalışır (sekmeler ikon olur, panel alttan açılır).
 
 **Ücretsiz adım ile ücretli adım**
@@ -190,11 +196,7 @@ Web arayüzü bir MCP istemcisi değildir. Bir LLM'in araçları kendisinin seç
 - Sunucu `src/web.ts`, arayüz `public/` altındadır (kütüphane yok: harita, komut ayrıştırıcı ve arayüz saf JavaScript).
 - Uç noktalar: `/api/ozet`, `/api/otobus?hat=35`, `/api/eczane?yer=Bornova`, `/api/hava?yer=Alsancak`, `/api/etkinlik?gun=7`, `/api/durak?ad=...`, `/api/yaklasan?id=...`, `/api/rota?nereden=Bornova&nereye=Konak`, `/api/yakin?yer=Mavibahçe&tur=metro`, `/api/yer-ara?q=yasar univ`, `/api/kaynaklar`.
 - Ortam değişkenleri: `PORT` (8080), `HOST`, `WEB_SIMULASYON=1`, `PHOTON_API_URL` (kendi Photon sunucunuz için). Barındırmada IP başına dakikada 120 istek sınırı vardır.
-- Harita karoları OpenStreetMap'tendir (anahtar gerekmez); koyu görünüm tarayıcıda renk çevirerek elde edilir. Binalarda ve yerleşim alanlarında seyrek, sıcak pencere ışıkları vardır (adrese `?isik=0` eklenince kapanır). © OpenStreetMap katkıda bulunanlar.
-
-### Yılbaşı teması
-
-Arayüzde Aralık ve Ocak başında kendiliğinden açılan bir yılbaşı teması var: haritada kar yağar (haritayı sürükleyince rüzgâr eser), üstte ışık garlandı yanar, Noel Baba kızağı geçer, vurgu rengi altına döner, düğmelere tıklayınca kıvılcım çıkar. Rota çizgileri şeker bastonu gibi bantlanır, otobüsler Noel Baba şapkası takar. Haritanın sağındaki kar tanesi düğmesiyle açılıp kapanır, seçim tarayıcıda hatırlanır. Adrese `?yilbasi=1` veya `?yilbasi=0` ekleyerek de zorlanabilir; sunum açılışı için `?acilis=1` eklenince "Mutlu yıllar" ekranı gelir. Tema `public/yilbasi.css` ve `public/yilbasi.js` dosyalarındadır; ikisini silince arayüz eski haline döner.
+- Harita karoları OpenStreetMap'tendir (anahtar gerekmez); koyu görünüm tarayıcıda renk çevirerek elde edilir. Yazılar net kalsın diye harita durunca tam sayı yakınlaştırmaya oturur ve gri yer adları açılır (`?yazi=0` kapatır). Binalarda ve yerleşim alanlarında seyrek, sıcak pencere ışıkları vardır (adrese `?isik=0` eklenince kapanır). © OpenStreetMap katkıda bulunanlar.
 
 ## Canlı yayına alma (uzak sürüm)
 
@@ -256,6 +258,7 @@ Docker olmadan: `MCP_API_KEY=... npm run start:http`. Kimlik doğrulama testi: `
 | `DENEME_SAYISI` | 3 | API deneme sayısı |
 | `SIMULE_KAPALI` | - | Demo: `otobus,metro,tramvay,izban,vapur,eczane,hava,havaCanli,havaDurumu,etkinlik,photon` içinden çökmüş sayılacaklar |
 | `PHOTON_API_URL` | `https://photon.komoot.io/api/` | Web arayüzündeki yer önerileri için Photon adresi (kendi Photon sunucunuz varsa) |
+| `OSRM_API_URL` | `https://router.project-osrm.org/route/v1/driving` | Rotadaki araba süresi için OSRM adresi (genel demo sunucusu makul kullanım şartlı; kendi OSRM sunucunuz varsa) |
 
 ## Veriyi güncelleme
 
@@ -290,7 +293,7 @@ src/
   onbellek.ts       Redis veya hafıza önbelleği
   veri.ts           gömülü veri: duraklar, istasyonlar, bilinen yerler, durak arama
   ortak.ts          Türkçe metin, mesafe, İzmir saati
-public/             web arayüzü (index.html, app.js, komut.js, oneri.js, map.js, app.css, yilbasi.js, yilbasi.css)
+public/             web arayüzü (index.html, app.js, komut.js, oneri.js, map.js, app.css, pro.js, pro.css, bildirim.js, tasarim.js, tasarim2.css, ilgi.js, ilgi.css)
 data/               eshot.json, ag.json, rayli.json, belgeler.json, yerler.json
 scripts/            gtfs-hazirla, ag-hazirla, belge-hazirla, test, test-http
 render.yaml         Render Blueprint

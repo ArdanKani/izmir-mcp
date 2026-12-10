@@ -1,0 +1,36 @@
+/* Ücretsiz / Pro ekranı (demo). pro.js ile birlikte çalışır. */
+#proEkran { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; padding: 16px; background: rgba(5, 12, 16, 0.72); }
+.pro-kart { width: min(380px, 100%); max-height: 100%; overflow-y: auto; display: grid; gap: 12px; padding: 24px; border-radius: 24px; background: #12242d; border: 1px solid var(--kenar); box-shadow: var(--golge); color: var(--yazi); }
+.pro-kart h2 { margin: 0; font-family: var(--ba); font-size: 21px; }
+.pro-kart p { margin: 0; color: var(--soluk); font-size: 14px; }
+.pro-fiyat { display: grid; gap: 2px; padding: 12px 14px; border-radius: 14px; border: 1px solid rgba(var(--nane-rgb), 0.5); background: rgba(var(--nane-rgb), 0.08); }
+.pro-fiyat span { color: var(--soluk); font-size: 13px; }
+.pro-kart ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 14px; }
+.pro-kart em { margin-left: 4px; font-style: normal; font-size: 11px; color: var(--uyari); }
+.pro-kart button { padding: 11px; border-radius: 12px; border: 1px solid var(--kenar); background: transparent; color: var(--yazi); font: 600 14px var(--govde); cursor: pointer; }
+.pro-kart button.pro-al { background: var(--nane); border-color: var(--nane); color: var(--nane-koyu); }
+.pro-kart small { color: var(--soluk); font-size: 11.5px; text-align: center; }
+
+/* Komut kutusundaki hak satırı ve Pro'ya geç / çık düğmesi */
+.pro-satir { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 8px 2px; padding-top: 8px; border-top: 1px solid var(--kenar); font-size: 12.5px; color: var(--soluk); }
+.pro-gecis { flex: none; padding: 6px 12px; border-radius: 999px; border: 1px solid rgba(var(--nane-rgb), 0.55); background: rgba(var(--nane-rgb), 0.1); color: var(--nane); font: 600 12.5px var(--govde); cursor: pointer; }
+.pro-gecis:hover { background: rgba(var(--nane-rgb), 0.2); }
+
+/* Bildirim zili (durak ve rota kartlarında) */
+.zil { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 11px; border: 1px solid var(--kenar); background: transparent; color: var(--soluk); cursor: pointer; }
+.zil svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.zil:hover { color: var(--yazi); border-color: rgba(var(--nane-rgb), 0.5); }
+.zil[aria-pressed="true"] { color: var(--nane-koyu); background: var(--nane); border-color: var(--nane); }
+.zil[aria-pressed="true"] svg { fill: currentColor; }
+.bacak:has(> .zil) { grid-template-columns: 30px 1fr auto; align-items: start; }
+
+/* Sayfa içi bildirimler */
+#bildirimler { position: fixed; z-index: 80; top: calc(var(--ust-h) + 8px); right: 16px; width: min(340px, calc(100vw - 32px)); display: grid; gap: 8px; pointer-events: none; }
+.bildirim { pointer-events: auto; position: relative; display: grid; gap: 2px; padding: 12px 36px 12px 14px; border-radius: 16px; background: #12242d; border: 1px solid rgba(var(--nane-rgb), 0.6); box-shadow: var(--golge); color: var(--yazi); font-size: 13.5px; animation: bildirim-gel 0.25s ease both; }
+.bildirim b { font-family: var(--ba); font-size: 14.5px; }
+.bildirim span { color: var(--soluk); }
+.bildirim.bilgi { border-color: var(--kenar); }
+.bildirim.uyari { border-color: rgba(242, 184, 75, 0.6); }
+.bildirim button { position: absolute; top: 6px; right: 8px; border: 0; background: none; color: var(--soluk); font-size: 18px; cursor: pointer; }
+@keyframes bildirim-gel { from { opacity: 0; transform: translateY(-6px); } }
+@media (prefers-reduced-motion: reduce) { .bildirim { animation: none; } }

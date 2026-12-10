@@ -37,6 +37,8 @@ import { DURAKLAR, GTFS_TARIHI, HATLAR, HAVA_ISTASYONLARI, durak, durakAra, dura
 
 const KOK = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PUBLIC = join(KOK, "public");
+// Gece mekânları: OpenStreetMap'ten bir kez alınmış liste (data/gece.json). Etkinlik takvimi değildir, yalnızca mekân.
+const GECE = JSON.parse(readFileSync(join(KOK, "data", "gece.json"), "utf8")) as { kaynak: string; tarih: string; lisans: string; mekanlar: { ad: string; tur: string; enlem: number; boylam: number }[] };
 const SURUM: string = (JSON.parse(readFileSync(join(KOK, "package.json"), "utf8")) as { version: string }).version;
 const PORT = Number(process.env.PORT ?? 8080);
 const HOST = process.env.HOST ?? (process.env.PORT ? "0.0.0.0" : "127.0.0.1"); // barındırmada dışarıya açık, yerelde sadece bu bilgisayar
@@ -45,6 +47,8 @@ const HAVA_KALITE_API = process.env.HAVA_KALITE_API_URL ?? "https://air-quality-
 const HAVA_DURUMU_API = process.env.HAVA_DURUMU_API_URL ?? "https://api.open-meteo.com/v1/forecast";
 const DURAK_BASI_DK = 2; // ulasim.ts ile aynı tahmin: durak başına ~2 dk
 const KONAK = { ad: "İzmir merkez (Konak)", enlem: 38.4189, boylam: 27.1287 };
+// Araç rotası: OSRM (OpenStreetMap yol ağı). Genel demo sunucusu anahtarsız ama "makul kullanım" şartlı; çok kullanıcıda kendi OSRM'ni kur.
+const OSRM_API = process.env.OSRM_API_URL ?? "https://router.project-osrm.org/route/v1/driving";
 
 class Hata extends Error {
   constructor(
@@ -304,10 +308,36 @@ async function hava(q: URLSearchParams): Promise<Cevap> {
   };
 }
 
+/** Mekân: önce açıklamadaki "Yer: ..." satırı, yoksa metinde adı geçen bilinen bir salon; ikisi de yoksa null (uydurma yok). */
+const BILINEN_MEKANLAR = [
+  "Ahmed Adnan Saygun Sanat Merkezi",
+  "Elhamra",
+  "Aziz Vukolos",
+  "Atlas Pavyonu",
+  "Pakistan Pavyonu",
+  "Göl Gazinosu",
+  "Kültürpark",
+  "Konak Metro Sanat Galerisi",
+  "Bıçakçı Han",
+  "Karşıyaka İskele Galeri",
+  "Tarih ve Sanat Müzesi",
+  "Kordon",
+];
+function etkinlikYeri(e: Etkinlik): string | null {
+  const ham = `${e.kisaAciklama ?? ""}\n${(e.aciklama ?? "").replace(/<\/(p|li|div)>|<br\s*\/?>/gi, "\n")}`;
+  const satir = duzMetin(ham.match(/\bYER\s*:\s*([^\n]{3,120})/i)?.[1] ?? "", 200)
+    .split(/\s+(?:Ziyaret|Giriş|Saat|Tarih|Bilet|Ücret)\b|[|•]/i)[0]
+    .trim();
+  if (satir.length >= 3) return satir.slice(0, 70);
+  const duz = duzMetin(ham, 3000).toLocaleLowerCase("tr");
+  return BILINEN_MEKANLAR.find((m) => duz.includes(m.toLocaleLowerCase("tr"))) ?? null;
+}
+
 async function etkinlik(q: URLSearchParams): Promise<Cevap> {
   const gun = sinirla(Number(q.get("gun") ?? 7), 1, 90);
   const kategori = q.get("kategori")?.trim() || undefined;
   const arama = q.get("arama")?.trim() || undefined;
+  const adet = sinirla(Number(q.get("adet") ?? 12), 1, 80);
   const r = await getir<Etkinlik[]>({ kaynak: "etkinlik", url: ETKINLIK_API, tazeSn: 3600, bayatSn: 2 * 24 * 3600, dogrula: diziMi });
   const bugun = izmirSaati().tarih;
   const bitisSiniri = new Date(Date.parse(bugun) + gun * 86_400_000).toISOString().slice(0, 10);
@@ -326,11 +356,18 @@ async function etkinlik(q: URLSearchParams): Promise<Cevap> {
     arac: "kultur_sanat_etkinlikleri",
     gun,
     toplam: liste.length,
-    etkinlikler: liste.slice(0, 12).map((e) => {
+    etkinlikler: liste.slice(0, adet).map((e) => {
       const bas = e.sonrakiSeansBaslangic;
       const bit = e.sonrakiSeansBitis;
       return {
+        id: e.id ?? null,
         ad: e.ad.trim(),
+        baslangic: bas,
+        bitis: bit,
+        yer: etkinlikYeri(e),
+        // Görsel yalnızca belediyenin kendi sunucusundan gelirse gösterilir
+        gorsel: /^https:\/\/kultursanatapi\.izmir\.bel\.tr\//.test(e.gorselUrl ?? "") ? e.gorselUrl : null,
+        metin: duzMetin(`${e.kisaAciklama ?? ""} ${e.aciklama ?? ""}`, 700),
         kategoriler: (e.kategoriler ?? []).map((k) => k.ad),
         tarih: bit && bit.slice(0, 10) !== bas?.slice(0, 10) ? `${tarihYaz(bas)} – ${tarihYaz(bit)}` : tarihYaz(bas),
         yas: e.yasSiniriAdi,
@@ -448,6 +485,44 @@ async function rota(q: URLSearchParams): Promise<Cevap> {
   };
 }
 
+interface OsrmCevap {
+  code: string;
+  routes: { distance: number; duration: number; geometry: { coordinates: [number, number][] } }[];
+}
+
+/** Arabayla süre ve yol (OSRM). Trafik hesaba katılmaz; bu yüzden arayüz "trafiksiz" diye yazar. Yürüme süresi kuş uçuşundan tahmindir. */
+async function araba(q: URLSearchParams): Promise<Cevap> {
+  const ad1 = q.get("nereden")?.trim();
+  const ad2 = q.get("nereye")?.trim();
+  if (!ad1 || !ad2) throw new Hata(400, "nereden ve nereye gerekli.");
+  const A = yerCoz(ad1);
+  const B = yerCoz(ad2);
+  if (!A) throw new Hata(404, `"${ad1}" için yer bulunamadı.`);
+  if (!B) throw new Hata(404, `"${ad2}" için yer bulunamadı.`);
+  const kus = mesafeM(A.enlem, A.boylam, B.enlem, B.boylam);
+  const yuruDk = Math.max(1, Math.round((kus * 1.3) / 75)); // sokaklar düz değil: kuş uçuşu × 1,3; ~75 m/dk
+  const url = `${OSRM_API}/${A.boylam.toFixed(5)},${A.enlem.toFixed(5)};${B.boylam.toFixed(5)},${B.enlem.toFixed(5)}?overview=full&geometries=geojson`;
+  const r = await getir<OsrmCevap>({
+    kaynak: "araba",
+    url,
+    tazeSn: 1800,
+    bayatSn: 7 * 24 * 3600,
+    dogrula: (v) => ((v as OsrmCevap)?.code === "Ok" && (v as OsrmCevap).routes?.length ? null : "araç rotası bulunamadı"),
+  });
+  const rt = r.veri.routes[0];
+  return {
+    arac: "arac_rotasi",
+    nereden: A,
+    nereye: B,
+    mesafeM: Math.round(rt.distance),
+    sureDk: Math.max(1, Math.round(rt.duration / 60)),
+    yol: rt.geometry.coordinates.map(([boylam, enlem]) => ({ enlem, boylam })),
+    yuruDk,
+    yuruMesafeM: Math.round(kus * 1.3),
+    kaynaklar: [bilgi("araba", r)],
+  };
+}
+
 async function yaklasan(q: URLSearchParams): Promise<Cevap> {
   const id = Number(q.get("id"));
   if (!Number.isInteger(id) || id <= 0) throw new Hata(400, "Geçerli bir durak numarası gerekli.");
@@ -482,6 +557,7 @@ async function kaynaklar(): Promise<Cevap> {
     { kod: "havaDurumu", url: `${HAVA_DURUMU_API}?latitude=38.42&longitude=27.14&current=temperature_2m` },
     { kod: "etkinlik", url: ETKINLIK_API },
     { kod: "photon", url: `${PHOTON_API}?q=konak&limit=1` },
+    { kod: "araba", url: `${OSRM_API}/27.1287,38.4189;27.1440,38.4322?overview=false` },
   ];
   const sonuc = await Promise.all(liste.map(async (k) => ({ kod: k.kod, ...(await yokla(k.kod, k.url)), simule: SIMULE_KAPALI.has(k.kod) ? "kapali" : SIMULE_COKUS.has(k.kod) ? "onbellek" : "normal" })));
   return { arac: "kaynak_durumu", kaynak: sonuc, onbellek: (await onbellek()).tur, simulasyon: SIMULASYON };
@@ -568,6 +644,8 @@ async function api(req: IncomingMessage, res: ServerResponse, yol: string, q: UR
     else if (yol === "/api/durak") c = durakAraEndpoint(q);
     else if (yol === "/api/yaklasan") c = await yaklasan(q);
     else if (yol === "/api/rota") c = await rota(q);
+    else if (yol === "/api/araba") c = await araba(q);
+    else if (yol === "/api/gece") c = { arac: "gece_mekanlari", ...GECE, toplam: GECE.mekanlar.length };
     else if (yol === "/api/yakin") c = yakin(q);
     else if (yol === "/api/yer-ara") c = await yerAraEndpoint(q);
     else if (yol === "/api/kaynaklar") c = await kaynaklar();

@@ -1,6 +1,7 @@
 {
   "kaynak": "© OpenStreetMap katkıda bulunanlar (Nominatim, 2026-12-03). Durak/istasyon adı olarak zaten bulunan yerler (ör. Ege Üniversitesi metro, DEÜ Hastanesi tramvay) burada yok.",
   "yerler": [
+    { "ad": "Mistral İzmir", "tur": "kule / otel", "esAdlar": ["mistral", "mistral izmir", "mistral tower", "mistral kuleleri"], "enlem": 38.44789, "boylam": 27.17837 },
     { "ad": "Yaşar Üniversitesi", "tur": "üniversite", "esAdlar": ["yasar universitesi", "yasar uni", "yasar universite"], "enlem": 38.45444, "boylam": 27.20245 },
     { "ad": "Dokuz Eylül Üniversitesi Tınaztepe Yerleşkesi", "tur": "üniversite", "esAdlar": ["tinaztepe yerleskesi", "tinaztepe kampusu", "deu tinaztepe", "dokuz eylul universitesi", "dokuz eylul tinaztepe"], "enlem": 38.37175, "boylam": 27.19890 },
     { "ad": "İzmir Ekonomi Üniversitesi", "tur": "üniversite", "esAdlar": ["izmir ekonomi universitesi", "ekonomi universitesi", "ieu"], "enlem": 38.38846, "boylam": 27.04460 },

@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mesafeM, sadelestir } from "./ortak.js";
-import { DURAKLAR, HATLAR, IZBAN, METRO, durakAra, istasyonBul, yerIsaretiBul } from "./veri.js";
+import { DURAKLAR, HATLAR, IZBAN, METRO, durakAra, ekAdaylari, istasyonBul, yerIsaretiBul } from "./veri.js";
 
 export type Tur = "otobus" | "metro" | "izban" | "tramvay" | "vapur";
 
@@ -164,8 +164,20 @@ export interface Nokta {
   boylam: number;
 }
 
-/** Yer adını koordinata çevirir: istasyon/iskele adları önce, sonra durak adları. */
+/** Yer adını koordinata çevirir: istasyon/iskele adları önce, sonra durak adları.
+ *  Kesmesiz ekli yazımda ("konağa") önce kökün kesin eşleşmesi denenir; yoksa bulanık durak araması "Hükümet Konağı"nı bulabiliyordu. */
 export function noktaBul(sorgu: string): Nokta | undefined {
+  const kesin = kesinNokta(sorgu);
+  if (kesin) return kesin;
+  const adaylar = ekAdaylari(sorgu);
+  for (const aday of adaylar) {
+    const k = kesinNokta(aday);
+    if (k) return k;
+  }
+  return durakNokta(sorgu) ?? adaylar.map(durakNokta).find(Boolean);
+}
+
+function kesinNokta(sorgu: string): Nokta | undefined {
   const q = sadelestir(sorgu);
   const iskeleIstendi = /\b(iskele|iskelesi|vapur)\b/.test(q);
   const y = yerIsaretiBul(sorgu);
@@ -184,6 +196,10 @@ export function noktaBul(sorgu: string): Nokta | undefined {
   if (s) return { ad: `${s.ad} İskelesi`, enlem: s.enlem, boylam: s.boylam };
   const t = AG.tramvay.duraklar.find((x) => sadelestir(x.ad) === temiz);
   if (t) return { ad: `${t.ad} tramvay durağı`, enlem: t.enlem, boylam: t.boylam };
+  return undefined;
+}
+
+function durakNokta(sorgu: string): Nokta | undefined {
   const d = durakAra(sorgu, 15);
   if (!d.length) return undefined;
   const ust = d.filter((x) => x.puan >= d[0].puan - 10).slice(0, 8);

@@ -134,8 +134,40 @@ export interface Yer {
   kaynak: string;
 }
 
+/**
+ * Kesmesiz hâl ekli yazım için kök adayları: "konağa" → "konak", "karşıyakaya" → "karşıyaka", "bornovadan" → "bornova",
+ * "havalimanına" → "havalimani". Son kelimedeki eki atar; ünsüz yumuşamasını (ğ→k, b→p, c→ç, d→t) geri alır.
+ */
+export function ekAdaylari(sorgu: string): string[] {
+  const q = sadelestir(sorgu);
+  const EKLER = ["ndan", "nden", "nda", "nde", "dan", "den", "tan", "ten", "na", "ne", "ya", "ye", "da", "de", "ta", "te", "a", "e"];
+  const yum: Record<string, string> = { g: "k", b: "p", c: "c", d: "t" };
+  const out: string[] = [];
+  for (const ek of EKLER) {
+    if (!q.endsWith(ek)) continue;
+    const k = q.slice(0, -ek.length);
+    if (k.replace(/\s/g, "").length < 3) continue;
+    if (yum[k.at(-1)!]) out.push(k.slice(0, -1) + yum[k.at(-1)!]);
+    out.push(k);
+  }
+  return [...new Set(out)];
+}
+
+/** Yalnızca kesin eşleşmeler (bilinen yer, metro, İZBAN); bulanık durak araması yok. */
+function kesinYer(sorgu: string): Yer | undefined {
+  const y = yerIsaretiBul(sorgu);
+  if (y) return { ad: y.ad, enlem: y.enlem, boylam: y.boylam, kaynak: "yer" };
+  const m = istasyonBul(METRO, sorgu);
+  if (m) return { ad: `${m.ad} (metro istasyonu)`, enlem: m.enlem, boylam: m.boylam, kaynak: "metro" };
+  const z = istasyonBul(IZBAN, sorgu);
+  if (z) return { ad: `${z.ad} (İZBAN istasyonu)`, enlem: z.enlem, boylam: z.boylam, kaynak: "izban" };
+  return undefined;
+}
+
 /** "Bornova", "Alsancak", "Karşıyaka İskele" gibi bir yer adını koordinata çevirir. */
 export function yerBul(sorgu: string): Yer | undefined {
+  const ekli = kesinYer(sorgu) ?? ekAdaylari(sorgu).map(kesinYer).find(Boolean);
+  if (ekli) return ekli;
   const y = yerIsaretiBul(sorgu);
   if (y) return { ad: y.ad, enlem: y.enlem, boylam: y.boylam, kaynak: "yer" };
   const m = istasyonBul(METRO, sorgu);

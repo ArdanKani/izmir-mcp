@@ -4,6 +4,10 @@
 // OpenStreetMap standart karoları (anahtar gerektirmez); koyu görünüm tarayıcıda renk çevirerek elde edilir.
 const KARO = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"; // © OpenStreetMap katkıda bulunanlar
 const KOYU_FILTRE = "invert(1) hue-rotate(180deg) brightness(0.82) contrast(0.92) saturate(0.55)";
+// Tasarım 2 (body.t2, tasarim2.css): renkleri azaltılmış nötr grafit harita. Yalnızca karolara uygulanır; rota çizgileri renkli kalır.
+const T2_FILTRE = "invert(1) hue-rotate(180deg) brightness(0.76) contrast(1) saturate(0.18)";
+const karoTemasi = () => (document.body?.classList.contains("t2") ? 2 : 1);
+const karoFiltresi = () => (karoTemasi() === 2 ? T2_FILTRE : KOYU_FILTRE);
 const ABC = ["a", "b", "c", "d"];
 
 // ---------- Ev ışıkları ----------
@@ -60,14 +64,45 @@ function evIsiklari(img, kx, ky) {
  * Önceden filtre her karede her karoya yeniden uygulanıyordu; sürüklerken kasmanın ana sebebi buydu.
  * ctx.filter desteklenmiyorsa (Safari) null döner ve eski yol (tüm tuvale birleştirme işlemleri) kullanılır.
  */
+/**
+ * Yer adlarını netleştirir: koyulaştırılmış karoda yazılar soluk gri kalıyordu. Renksiz (gri) ve açık pikseller
+ * (yani yazılar) daha da açılır; renkli yollar, su, yeşil alanlar ve koyu zemin değişmez. Karo başına bir kez çalışır.
+ * Kapatmak için adrese ?yazi=0 ekle.
+ */
+const YAZI_NET = new URLSearchParams(location.search).get("yazi") !== "0";
+function yazilariAcikla(x) {
+  if (!YAZI_NET) return;
+  let veri;
+  try {
+    veri = x.getImageData(0, 0, 256, 256);
+  } catch {
+    return; // karo başka kaynaktan izinsiz geldiyse dokunma
+  }
+  const p = veri.data;
+  for (let i = 0; i < p.length; i += 4) {
+    const r = p[i], g = p[i + 1], b = p[i + 2];
+    const enC = r > g ? (r > b ? r : b) : g > b ? g : b;
+    if (enC < 120) continue;
+    const enK = r < g ? (r < b ? r : b) : g < b ? g : b;
+    if (enC - enK > 30) continue; // renkli: yol, su, park
+    const t = Math.min(1, (enC - 120) / 90);
+    const ek = (238 - enC) * 0.6 * t * t * (3 - 2 * t);
+    p[i] = r + ek;
+    p[i + 1] = g + ek;
+    p[i + 2] = b + ek;
+  }
+  x.putImageData(veri, 0, 0);
+}
+
 function hazirKaro(img, isik) {
   const c = document.createElement("canvas");
   c.width = c.height = 256;
   const x = c.getContext("2d");
   if (typeof x.filter !== "string") return null;
-  x.filter = KOYU_FILTRE;
+  x.filter = karoFiltresi();
   x.drawImage(img, 0, 0, 256, 256);
   x.filter = "none";
+  yazilariAcikla(x);
   if (isik) {
     x.globalCompositeOperation = "lighter";
     x.globalAlpha = 0.85;
@@ -80,7 +115,7 @@ export class Harita {
   constructor(kap, { enlem = 38.42, boylam = 27.14, zoom = 11.5, minZoom = 8, maxZoom = 18.5 } = {}) {
     this.kap = kap;
     this.c = { enlem, boylam };
-    this.zoom = zoom;
+    this.zoom = Math.round(zoom); // yazılar net olsun diye durağan zoom tam sayı (karo 1:1)
     this.minZoom = minZoom;
     this.maxZoom = maxZoom;
     this.karolar = new Map();
@@ -147,6 +182,8 @@ export class Harita {
       boylam: boylam ?? this.c.boylam,
       zoom: Math.min(this.maxZoom, Math.max(this.minZoom, zoom ?? this.zoom)),
     };
+    // Animasyonlu geçişler tam sayı zooma varır (tekerlek ve iki parmak hareketi bitince ayrıca yuvarlanır)
+    if (ms) hedef.zoom = Math.min(Math.floor(this.maxZoom), Math.max(this.minZoom, Math.round(hedef.zoom)));
     cancelAnimationFrame(this.anim);
     if (!ms || matchMedia("(prefers-reduced-motion: reduce)").matches) {
       this.c = { enlem: hedef.enlem, boylam: hedef.boylam };
@@ -183,7 +220,7 @@ export class Harita {
       const c = this.dunya(e0, b1, z);
       if (c.x - a.x <= uyan && c.y - a.y <= uyanY) break;
     }
-    z = Math.min(z, 16.5);
+    z = Math.min(Math.floor(z), 16); // aşağı yuvarla: noktalar yine sığsın, yazılar net kalsın
     // Kapsayıcının merkezi ile boşluklu alanın merkezi arasındaki farkı düzelt
     const orta = this.dunya((e0 + e1) / 2, (b0 + b1) / 2, z);
     const kayX = (b.sol - b.sag) / 2;
@@ -278,6 +315,8 @@ export class Harita {
     const tz = Math.min(18, Math.max(0, Math.floor(this.zoom)));
     const olcek = 2 ** (this.zoom - tz);
     const ts = 256 * olcek;
+    const keskin = Math.abs(olcek - 1) < 1e-6 && Number.isInteger(fiyat);
+    ctx.imageSmoothingEnabled = !keskin;
     const m = this.dunya(this.c.enlem, this.c.boylam, tz);
     const sol = m.x - w / 2 / olcek;
     const ust = m.y - h / 2 / olcek;
@@ -287,11 +326,16 @@ export class Harita {
       if (ty < 0 || ty >= n) continue;
       for (let tx = Math.floor(sol / 256); tx <= Math.floor((sol + w / olcek) / 256); tx++) {
         const img = this.karo(tz, ((tx % n) + n) % n, ty);
+        if (img?.hazir && img.hazirT !== karoTemasi()) {
+          // Tasarım değişti: bu karoyu yeni renkle bir kez daha hazırla
+          img.hazir = hazirKaro(img, img.isikK) ?? img.hazir;
+          img.hazirT = karoTemasi();
+        }
         if (img?.hazir) {
           // Filtresi ve ışıkları önceden uygulanmış karo: tek, ucuz bir çizim
           ctx.drawImage(img.hazir, Math.round((tx * 256 - sol) * olcek), Math.round((ty * 256 - ust) * olcek), Math.ceil(ts), Math.ceil(ts));
         } else if (img?.complete && img.naturalWidth) {
-          if (filtreVar) ctx.filter = KOYU_FILTRE;
+          if (filtreVar) ctx.filter = karoFiltresi();
           ctx.drawImage(img, Math.round((tx * 256 - sol) * olcek), Math.round((ty * 256 - ust) * olcek), Math.ceil(ts), Math.ceil(ts));
           if (filtreVar) ctx.filter = "none";
           if (img.isik) isikli.push([img.isik, tx, ty]);
@@ -299,6 +343,7 @@ export class Harita {
       }
     }
 
+    ctx.imageSmoothingEnabled = true;
     if (filtreVar) ctx.filter = "none";
     else {
       // Filtre desteklenmeyen tarayıcılarda (ör. Safari): rengi çevir, sonra koyu mavi-yeşile boya
@@ -346,7 +391,9 @@ export class Harita {
       img.crossOrigin = "anonymous";
       img.onload = () => {
         if (EV_ISIGI) img.isik = evIsiklari(img, x + z * 7919, y);
+        img.isikK = img.isik; // tasarım değişince karo yeniden hazırlanabilsin diye saklanır
         img.hazir = hazirKaro(img, img.isik);
+        img.hazirT = karoTemasi();
         if (img.hazir) img.isik = null; // ışıklar hazır karoya işlendi
         this.ciz();
       };
@@ -365,9 +412,18 @@ export class Harita {
     let hareket = false;
     // Sürüklerken body.harita-suruklen: CSS bu sırada panellerin pahalı arka plan bulanıklığını kapatır
     let suruklemeZamani = 0;
+    let oturZamani = 0;
+    let odak = null; // son tekerlek / iki parmak merkezinin ekran konumu
     const suruklemeBitti = () => {
       clearTimeout(suruklemeZamani);
+      clearTimeout(oturZamani);
       suruklemeZamani = setTimeout(() => document.body.classList.remove("harita-suruklen"), 120);
+      oturZamani = setTimeout(() => {
+        const fark = Math.round(this.zoom) - this.zoom;
+        if (Math.abs(fark) < 1e-6 || nokta.size) return;
+        const r = this.kap.getBoundingClientRect();
+        this.yakinlas(fark, odak?.x ?? r.left + this.w / 2, odak?.y ?? r.top + this.h / 2, 160);
+      }, 220);
     };
     this.kap.addEventListener("pointerdown", (e) => {
       if (e.target.closest(".harita-dugme, .harita-telif")) return;
@@ -396,6 +452,7 @@ export class Harita {
         nokta.set(e.pointerId, yeni);
         const [a, b] = [...nokta.values()];
         const uzak = Math.hypot(a.x - b.x, a.y - b.y);
+        odak = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
         if (onceki) this.zoom = Math.min(this.maxZoom, Math.max(this.minZoom, this.zoom + Math.log2(uzak / onceki)));
         onceki = uzak;
         hareket = true;
@@ -417,6 +474,7 @@ export class Harita {
         e.preventDefault();
         document.body.classList.add("harita-suruklen"); // tekerlekle yakınlaşırken de bulanıklık beklesin
         suruklemeBitti();
+        odak = { x: e.clientX, y: e.clientY };
         this.yakinlas(-e.deltaY * (e.ctrlKey ? 0.012 : 0.0018), e.clientX, e.clientY);
       },
       { passive: false },
@@ -493,7 +551,7 @@ export function cizgiKatmani(cizgiler) {
         ctx.strokeStyle = c.renk;
         ctx.lineWidth = c.kalinlik ?? 5;
         ctx.stroke(yol);
-        h.cizgiSusu?.(ctx, yol, c.kalinlik ?? 5); // isteğe bağlı süs (bkz. yilbasi.js)
+        h.cizgiSusu?.(ctx, yol, c.kalinlik ?? 5); // isteğe bağlı süs kancası
         if (h.zoom >= 12.3) {
           ctx.fillStyle = "#0d1920";
           ctx.strokeStyle = c.renk;
