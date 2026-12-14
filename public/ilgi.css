@@ -55,6 +55,8 @@ a.etk-kart { color: inherit; text-decoration: none; }
 a.etk-kart:hover .etk-ilan { text-decoration: underline; }
 body.t2 :is(.gece-link, .etk-ilan) { color: #ff8a4c !important; }
 .dans-not { color: var(--soluk) !important; white-space: normal !important; }
+.dans-program { color: var(--yazi) !important; font-weight: 600; white-space: normal !important; }
+.dans-bugun { display: inline-block; margin-left: 4px; padding: 1px 7px; border-radius: 999px; font: 700 11px var(--ba); color: #fff; background: #ff6a1f; }
 #dansMekan { margin-bottom: 14px; }
 .gece-not { color: var(--uyari) !important; white-space: normal !important; }
 .gece-etkinlik { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 16px; text-decoration: none; color: var(--yazi); background: linear-gradient(135deg, rgba(var(--nane-rgb), 0.22), rgba(var(--nane-rgb), 0.06)); border: 1px solid rgba(var(--nane-rgb), 0.4); }
@@ -98,3 +100,5 @@ body.t2 .etk-neden span { color: #ff8a4c; }
   .etk-davet { flex-direction: column; align-items: stretch; }
   .etk-davet .dugme { margin-left: 0; justify-content: center; }
 }
+.etk-izgara.bugun { margin-bottom: 14px; }
+#buAksam .gece-etkinlik { margin-bottom: 10px; }

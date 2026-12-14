@@ -551,6 +551,23 @@ SEKMELER.hava = {
 // ===================== ETKİNLİK =====================
 const ETK_IKON = { Konser: "🎵", Tiyatro: "🎭", Sergi: "🖼", Sinema: "🎬", Festival: "🎪", Atölye: "✏️" };
 const NEDEN_AD = { gece: "gece programı" };
+// İzmir saatine göre bugünün tarihi (YYYY-AA-GG) ve haftanın günü (0 = pazar)
+const izmirTarih = (ms = Date.now()) => new Date(ms).toLocaleDateString("sv-SE", { timeZone: "Europe/Istanbul" });
+const izmirHaftaGunu = () => new Date(`${izmirTarih()}T12:00:00Z`).getUTCDay();
+const GUN_AD = ["pazar", "pazartesi", "salı", "çarşamba", "perşembe", "cuma", "cumartesi"];
+const gunYaz = (g) => g.map((x) => GUN_AD[x]).join(", ");
+/** Dans mekânının programı: etkinlikse gün ve saat, okulsa ders saatleri (bilinmiyorsa bunu açıkça yazar). */
+function dansProgram(m) {
+  const p = m.program;
+  if (!p) return "";
+  if (p.tip === "etkinlik") {
+    const bu = p.gunler?.includes(izmirHaftaGunu()) ? ' <span class="dans-bugun">Bu akşam</span>' : "";
+    return `<small class="dans-program">🗓 ${p.gunler?.length ? `Her ${esc(gunYaz(p.gunler))}` : "Etkinlik"}${p.saat ? ` · ${esc(p.saat)}` : ""}${bu}</small>`;
+  }
+  if (!p.saat) return '<small class="dans-program">📚 Dans okulu · ders saatleri sitesinde yazmıyor, Instagram\'dan sor</small>';
+  const gun = !p.gunler?.length || p.gunler.length === 7 ? "Her gün" : `Her ${gunYaz(p.gunler)}`;
+  return `<small class="dans-program">📚 ${esc(gun)} ${esc(p.saat)} arası ders</small>`;
+}
 function etkSaat(e) {
   if (!e.baslangic) return esc(e.tarih);
   const b = new Date(e.baslangic);
@@ -582,10 +599,11 @@ SEKMELER.etkinlik = {
     izmirGenel();
     const kat = ["", "Konser", "Tiyatro", "Sergi", "Sinema", "Atölye", "Festival"];
     gorunum.innerHTML = `
+      <div id="buAksam"></div>
       <div id="senin"></div>
       <div class="bolum-baslik">Tüm etkinlikler</div>
       <div class="cipler">${kat.map((k) => `<button type="button" class="cip" data-k="${k}" aria-pressed="${k === d.kategori}">${k ? `${ETK_IKON[k]} ${k}` : "Hepsi"}</button>`).join("")}</div>
-      <div class="cipler">${[7, 14, 30].map((g) => `<button type="button" class="cip" data-g="${g}" aria-pressed="${g === d.gun}">Önümüzdeki ${g} gün</button>`).join("")}</div>
+      <div class="cipler">${[0, 7, 14, 30].map((g) => `<button type="button" class="cip" data-g="${g}" aria-pressed="${g === d.gun}">${g ? `Önümüzdeki ${g} gün` : "🌙 Bugün"}</button>`).join("")}</div>
       <div id="sonuc"></div>`;
     $$(".cip[data-k]", gorunum).forEach((c) => c.addEventListener("click", () => ((d.kategori = c.dataset.k), this.yukle())));
     $$(".cip[data-g]", gorunum).forEach((c) => c.addEventListener("click", () => ((d.gun = Number(c.dataset.g)), this.yukle())));
@@ -678,7 +696,7 @@ SEKMELER.etkinlik = {
       <p class="etk-not">Belediye verisinde sosyal dans geceleri yok. Bunlar elle seçilmiş gerçek gece ve okullar; tıklayınca kendi Instagram sayfaları açılır, güncel program ve yer orada.</p>
       <div class="gece-izgara">${j.dans
         .map(
-          (m, i) => `<div class="gece-kart"><a class="gece-ana" href="https://www.instagram.com/${encodeURIComponent(m.instagram)}/" target="_blank" rel="noopener" title="Instagram ↗"><span class="gece-ikon">${IK[m.tur] ?? "💃"}</span><span class="gece-bilgi"><b>${esc(m.ad)}</b><small>${esc(m.tur)} · ${esc(m.semt ?? "")}${m.yakin ? ` · ${esc(m.yakin)}` : ""}</small>${m.not ? `<small class="dans-not">${esc(m.not)}</small>` : ""}<small class="gece-link">Instagram ↗</small></span></a>
+          (m, i) => `<div class="gece-kart"><a class="gece-ana" href="https://www.instagram.com/${encodeURIComponent(m.instagram)}/" target="_blank" rel="noopener" title="Instagram ↗"><span class="gece-ikon">${IK[m.tur] ?? "💃"}</span><span class="gece-bilgi"><b>${esc(m.ad)}</b><small>${esc(m.tur)} · ${esc(m.semt ?? "")}${m.yakin ? ` · ${esc(m.yakin)}` : ""}</small>${dansProgram(m)}${m.not ? `<small class="dans-not">${esc(m.not)}</small>` : ""}<small class="gece-link">Instagram ↗</small></span></a>
           <div class="gece-dugmeler"><button type="button" class="dugme kucuk ikincil" data-dans="${i}">Yol tarifi</button></div></div>`,
         )
         .join("")}</div>`;
@@ -702,21 +720,53 @@ SEKMELER.etkinlik = {
     iz(j, ARAC.etkinlik);
     if (!j.ok) {
       $("#senin", gorunum).innerHTML = "";
+      $("#buAksam", gorunum).innerHTML = "";
       sonucKutusu().innerHTML = hataKarti(j);
       tekrarBagla(() => this.yukle());
       return;
     }
     this.seninIcin(j.etkinlikler);
-    const sinir = new Date(Date.now() + d.gun * 86_400_000).toISOString().slice(0, 10);
-    const liste = j.etkinlikler.filter((e) => (!e.baslangic || e.baslangic.slice(0, 10) <= sinir) && (!d.kategori || e.kategoriler.includes(d.kategori)));
+    const bugun = izmirTarih();
+    // Sekmenin en üstünde: bu akşam (seansı bugün başlayan) etkinlikler ve bugün olan haftalık dans gecesi
+    const g = D.etkinlik.gece ?? (D.etkinlik.gece = await api("gece"));
+    if (no !== istek || aktif !== "etkinlik") return;
+    this.buAksam(j.etkinlikler.filter((e) => e.baslangic?.slice(0, 10) === bugun), g.ok ? g.dans ?? [] : []);
+    // Alttaki liste: "Bugün" yalnızca bugün başlayanlar; diğerleri bugünden itibaren N gün
+    const sinir = izmirTarih(Date.now() + d.gun * 86_400_000);
+    const liste = j.etkinlikler.filter(
+      (e) => (d.gun === 0 ? e.baslangic?.slice(0, 10) === bugun : !e.baslangic || e.baslangic.slice(0, 10) <= sinir) && (!d.kategori || e.kategoriler.includes(d.kategori)),
+    );
+    const aralik = d.gun === 0 ? "bugün" : `önümüzdeki ${d.gun} gün`;
     sonucKutusu().innerHTML = `${bayatKarti(j)}
-      <div class="etk-sayac"><b>${liste.length}</b> etkinlik · ${d.kategori || "tüm türler"} · önümüzdeki ${d.gun} gün <span class="soluk">· İzmir Büyükşehir Belediyesi</span></div>
+      <div class="etk-sayac"><b>${liste.length}</b> etkinlik · ${d.kategori || "tüm türler"} · ${aralik} <span class="soluk">· İzmir Büyükşehir Belediyesi</span></div>
       ${
         liste.length
           ? `<div class="etk-izgara">${liste.map((e) => etkKart(e)).join("")}</div>`
-          : '<div class="durum bos"><h3>Bu aralıkta etkinlik yok</h3><p>Gün sayısını artırmayı veya türü "Hepsi" yapmayı dene.</p></div>'
+          : d.gun === 0
+            ? '<div class="durum bos"><h3>Bugün belediyenin listesinde etkinlik yok</h3><p>Önümüzdeki 7 güne bakmak için yukarıdaki "Önümüzdeki 7 gün"e dokun.</p></div>'
+            : '<div class="durum bos"><h3>Bu aralıkta etkinlik yok</h3><p>Gün sayısını artırmayı veya türü "Hepsi" yapmayı dene.</p></div>'
       }
       <p class="kucuk-yazi soluk">Tarih, bir sonraki seansı gösterir; sergiler aralık boyunca açıktır. Mekân, açıklamada yazıyorsa gösterilir.</p>`;
+  },
+  /** Bu akşam: belediye listesinde bugün başlayan etkinlikler + bugün olan haftalık dans gecesi (belediyede yok). */
+  buAksam(bugunku, dans) {
+    const kutu = $("#buAksam", gorunum);
+    if (!kutu) return;
+    const gunu = izmirHaftaGunu();
+    const dansBugun = dans.filter((m) => m.program?.tip === "etkinlik" && m.program.gunler?.includes(gunu));
+    const toplam = bugunku.length + dansBugun.length;
+    kutu.innerHTML = `
+      <div class="bolum-baslik">🌙 Bugün · ${toplam ? `${toplam} etkinlik` : "etkinlik yok"}</div>
+      ${dansBugun
+        .map((m) => `<a class="gece-etkinlik" href="https://www.instagram.com/${encodeURIComponent(m.instagram)}/" target="_blank" rel="noopener"><span>💃</span><span><b>${esc(m.ad)} · ${esc(m.program.saat ?? "")}</b><small>${esc(m.semt ?? "")} · Latin dans gecesi · belediye listesinde yok, Instagram'dan</small></span><span class="gece-ok">↗</span></a>`)
+        .join("")}
+      ${
+        bugunku.length
+          ? `<div class="etk-izgara bugun">${bugunku.map((e) => etkKart(e)).join("")}</div>`
+          : dansBugun.length
+            ? ""
+            : '<p class="etk-not">Belediyenin listesinde bugün başlayan etkinlik yok. Aşağıdan önümüzdeki günlere bakabilirsin.</p>'
+      }`;
   },
   yenile() {
     this.yukle();
@@ -1331,7 +1381,7 @@ function komutCalistir(metin) {
       if (r.konum) $("#konumum")?.click();
       break;
     case "etkinlik":
-      Object.assign(D.etkinlik, { kategori: r.kategori, gun: [7, 14, 30].includes(r.gun) ? r.gun : 7 });
+      Object.assign(D.etkinlik, { kategori: r.kategori, gun: [0, 7, 14, 30].includes(r.gun) ? r.gun : 7 });
       sekmeAc("etkinlik");
       break;
     case "durak":

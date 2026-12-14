@@ -225,9 +225,17 @@
    "semt": "Bornova",
    "instagram": "smyrnalatinnight",
    "site": null,
-   "not": "Her pazartesi 20:30–01:00 · salsa, bachata, kizomba. Yer: 6:45 KK Bornova / MyVia 414 (haftaya göre değişebilir, Instagram'dan bak).",
+   "not": "Salsa, bachata, kizomba. Yer: 6:45 KK Bornova / MyVia 414 (haftaya göre değişebilir, Instagram'dan bak).",
    "konumKaynak": "6:45 KK Bornova, restoranim.net mekân sayfası",
-   "yakin": "Bölge yakını"
+   "yakin": "Bölge yakını",
+   "program": {
+    "tip": "etkinlik",
+    "gunler": [
+     1
+    ],
+    "saat": "20:30–01:00",
+    "kaynak": "instagram.com/smyrnalatinnight profil yazısı: Her Pazartesi 20:30 - 01:00"
+   }
   },
   {
    "ad": "Okudans Academy",
@@ -239,7 +247,13 @@
    "site": "https://okudans.com",
    "not": "Salsa, bachata ve sportif danslar. Kıbrıs Şehitleri Cd. No:179.",
    "konumKaynak": "OpenStreetMap (No:179 binası)",
-   "yakin": "Alsancak İskelesi yakını"
+   "yakin": "Alsancak İskelesi yakını",
+   "program": {
+    "tip": "okul",
+    "gunler": null,
+    "saat": null,
+    "kaynak": "okudans.com sitesinde ders saati yayımlanmamış (2026-12-15)"
+   }
   },
   {
    "ad": "Crystals Dance Academy",
@@ -251,7 +265,13 @@
    "site": "https://crystalsdanceacademy.com",
    "not": "Latin dansları dersleri. 1476 Sk., Aksoy Plaza kat 1.",
    "konumKaynak": "OpenStreetMap (1476. Sk., sokak düzeyinde)",
-   "yakin": "Alsancak yakını"
+   "yakin": "Alsancak yakını",
+   "program": {
+    "tip": "okul",
+    "gunler": null,
+    "saat": null,
+    "kaynak": "crystalsdanceacademy.com sitesinde ders saati yayımlanmamış, kayıt online (2026-12-15)"
+   }
   },
   {
    "ad": "Mady Dans Alsancak",
@@ -263,7 +283,13 @@
    "site": null,
    "not": "Salsa, bachata, tango ve zumba. 1501 Sk.",
    "konumKaynak": "OpenStreetMap (1501. Sk., sokak düzeyinde)",
-   "yakin": "Alsancak yakını"
+   "yakin": "Alsancak yakını",
+   "program": {
+    "tip": "okul",
+    "gunler": null,
+    "saat": null,
+    "kaynak": "sitesi yok; ders saati Instagram sayfasında"
+   }
   }
  ]
 }

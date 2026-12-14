@@ -154,8 +154,8 @@ export function komutAnla(girdi) {
   // 4) Etkinlik
   const tur = ETKINLIK_TURLERI.find(([k]) => s.includes(k));
   if (tur || /\b(etkinlik|etkinlikler|ne var|hafta sonu|festival|ne yapsam|ne yapabilirim|ne yapalim|nereye gitsem|nereye gidelim|eglence|eglenmek|eglenceli|gece hayati|gece kulubu|kulup|bar|parti|dj|gosteri|oyun|muzik|canli muzik|bu aksam|bu gece|cumartesi|pazar)\b/.test(s)) {
-    const gun = /\b(bugun|bu aksam|bu gece)\b/.test(s) ? 1 : /\b(bu ay|ay boyunca)\b/.test(s) ? 30 : /\b(iki hafta|2 hafta)\b/.test(s) ? 14 : 7;
-    return { niyet: "etkinlik", arac: "kultur_sanat_etkinlikleri", kategori: tur ? tur[1] : "", gun, ozet: `Etkinlikler${tur ? ` · ${tur[1]}` : ""} · ${gun === 1 ? "bugün" : `${gun} gün`}` };
+    const gun = /\b(bugun|bu aksam|bu gece)\b/.test(s) ? 0 : /\b(bu ay|ay boyunca)\b/.test(s) ? 30 : /\b(iki hafta|2 hafta)\b/.test(s) ? 14 : 7;
+    return { niyet: "etkinlik", arac: "kultur_sanat_etkinlikleri", kategori: tur ? tur[1] : "", gun, ozet: `Etkinlikler${tur ? ` · ${tur[1]}` : ""} · ${gun === 0 ? "bugün" : `${gun} gün`}` };
   }
 
   // Vapur / iskele: "vapur saatleri", "Karşıyaka vapuru ne zaman" → en yakın iskele ve seferleri
