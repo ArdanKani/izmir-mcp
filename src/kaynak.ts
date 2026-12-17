@@ -19,6 +19,8 @@ const DENEME_SAYISI = Number(process.env.DENEME_SAYISI ?? 3);
 /** Devre kesici: bir kaynak tüm denemelerde çöktüyse bu süre boyunca tekrar beklemeden hemen hata dön. */
 const DEVRE_ACIK_MS = Number(process.env.DEVRE_ACIK_MS ?? 30_000);
 const sonCokus = new Map<string, number>();
+/** Süren istekler: aynı adrese aynı anda tek istek gider, sonradan soranlar ona katılır. */
+const suren = new Map<string, Promise<unknown>>();
 
 /** Demo için: SIMULE_KAPALI=eczane,hava gibi verilen kaynaklar çökmüş gibi davranır. */
 export const SIMULE_KAPALI = new Set(
@@ -75,11 +77,24 @@ interface Secenek {
   tazeSn: number;
   /** API çökünce bu yaşa kadar eski veri yedek olarak kullanılabilir. */
   bayatSn?: number;
+  /** Cevap bu sürede gelmezse beklemeyi bırak (bayat veri ya da hata dön). İstek arkada sürer, gelince önbelleğe yazılır. */
+  enFazlaMs?: number;
   /** Cevap 200 olsa bile içerik hatalıysa hata mesajı döndürür. */
   dogrula?: (veri: unknown) => string | null;
 }
 
 const bekle = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function enFazla<T>(is: Promise<T>, ms: number): Promise<T> {
+  let sayac: NodeJS.Timeout;
+  const sinir = new Promise<never>((_, red) => {
+    sayac = setTimeout(() => red(new Error(`${ms / 1000} sn içinde cevap gelmedi`)), ms);
+  });
+  return Promise.race([is, sinir]).finally(() => clearTimeout(sayac));
+}
+
+/** Kaynak "çok fazla istek" dedi; hemen tekrar denemek durumu kötüleştirir. */
+class KotaHatasi extends Error {}
 
 async function cek(url: string, kaynak: KaynakAdi, dogrula?: Secenek["dogrula"]): Promise<unknown> {
   if (SIMULE_KAPALI.has(kaynak) || SIMULE_COKUS.has(kaynak)) throw new Error("simülasyon: kaynak kapalı");
@@ -92,6 +107,7 @@ async function cek(url: string, kaynak: KaynakAdi, dogrula?: Secenek["dogrula"])
         headers: { accept: "application/json", "user-agent": "izmir-acik-veri-mcp" },
         redirect: "manual", // API hata durumunda error.izmir.bel.tr'ye yönlendiriyor
       });
+      if (res.status === 429) throw new KotaHatasi("çok fazla istek, HTTP 429");
       if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
       const veri = await res.json();
       const hata = dogrula?.(veri);
@@ -105,6 +121,7 @@ async function cek(url: string, kaynak: KaynakAdi, dogrula?: Secenek["dogrula"])
           : err.cause?.code
             ? new Error(`bağlantı hatası: ${err.cause.code}`)
             : err;
+      if (err instanceof KotaHatasi) break;
       if (i < DENEME_SAYISI - 1) await bekle(500 * (i + 1));
     }
   }
@@ -127,16 +144,30 @@ export async function getir<T>(s: Secenek): Promise<Sonuc<T>> {
   }
 
   try {
-    const cokus = sonCokus.get(s.kaynak);
-    if (cokus && Date.now() - cokus < DEVRE_ACIK_MS) {
-      throw new Error(`${Math.round((Date.now() - cokus) / 1000)} sn önce de yanıt vermedi`);
+    let is = suren.get(anahtar) as Promise<T> | undefined;
+    if (!is) {
+      const cokus = sonCokus.get(s.kaynak);
+      if (cokus && Date.now() - cokus < DEVRE_ACIK_MS) {
+        throw new Error(`${Math.round((Date.now() - cokus) / 1000)} sn önce de yanıt vermedi`);
+      }
+      is = cek(s.url, s.kaynak, s.dogrula)
+        .then(
+          async (veri) => {
+            sonCokus.delete(s.kaynak);
+            await ob.koy(anahtar, { veri: veri as T, zaman: Date.now() }, bayatSn).catch(() => {});
+            return veri as T;
+          },
+          (e) => {
+            sonCokus.set(s.kaynak, Date.now());
+            throw e;
+          },
+        )
+        .finally(() => suren.delete(anahtar));
+      suren.set(anahtar, is);
     }
-    const veri = (await cek(s.url, s.kaynak, s.dogrula)) as T;
-    sonCokus.delete(s.kaynak);
-    await ob.koy(anahtar, { veri, zaman: Date.now() }, bayatSn).catch(() => {});
+    const veri = await (s.enFazlaMs ? enFazla(is, s.enFazlaMs) : is);
     return { veri, bayat: false, yasSn: 0 };
   } catch (e) {
-    if (!sonCokus.has(s.kaynak) || Date.now() - sonCokus.get(s.kaynak)! >= DEVRE_ACIK_MS) sonCokus.set(s.kaynak, Date.now());
     if (kayit && !SIMULE_KAPALI.has(s.kaynak)) {
       return { veri: kayit.veri, bayat: true, yasSn: Math.round((Date.now() - kayit.zaman) / 1000) };
     }

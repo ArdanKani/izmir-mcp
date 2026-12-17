@@ -159,12 +159,12 @@ export function sehirAraclari(server: McpServer) {
         const r = await getir<Tahmin>({
           kaynak: "havaDurumu",
           url:
-            `https://api.open-meteo.com/v1/forecast?latitude=${konum.enlem.toFixed(4)}&longitude=${konum.boylam.toFixed(4)}` +
+            `https://api.open-meteo.com/v1/forecast?latitude=${konum.enlem.toFixed(2)}&longitude=${konum.boylam.toFixed(2)}` +
             `&current=temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,relative_humidity_2m` +
             `&hourly=temperature_2m,precipitation_probability,weather_code` +
             `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max` +
             `&timezone=Europe%2FIstanbul&forecast_days=7`,
-          tazeSn: 900,
+          tazeSn: 1800,
           bayatSn: 6 * 3600,
         });
         const v = r.veri;

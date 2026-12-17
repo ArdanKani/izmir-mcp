@@ -232,26 +232,31 @@ async function hava(q: URLSearchParams): Promise<Cevap> {
   const konum = konumParam(q, { ad: KONAK.ad, enlem: KONAK.enlem, boylam: KONAK.boylam })!;
   const enlemler = HAVA_ISTASYONLARI.map((i) => i.enlem.toFixed(4)).join(",");
   const boylamlar = HAVA_ISTASYONLARI.map((i) => i.boylam.toFixed(4)).join(",");
-  const [model, resmi, durumu] = await Promise.allSettled([
+  const resmiIstek = { kaynak: "hava" as const, url: `${IZMIR_API}/ibb/cevre/havadegerleri/${izmirSaati().tarih}`, tazeSn: 3600, bayatSn: 3 * 24 * 3600, dogrula: diziMi };
+  const [model, resmiIlk, durumu] = await Promise.allSettled([
     getir<unknown>({
       kaynak: "havaCanli",
       url: `${HAVA_KALITE_API}?latitude=${enlemler}&longitude=${boylamlar}&current=european_aqi,pm2_5,pm10,nitrogen_dioxide,ozone&timezone=Europe%2FIstanbul`,
       tazeSn: 900,
       bayatSn: 6 * 3600,
     }),
-    getir<HavaOlcum[]>({ kaynak: "hava", url: `${IZMIR_API}/ibb/cevre/havadegerleri/${izmirSaati().tarih}`, tazeSn: 3600, bayatSn: 3 * 24 * 3600, dogrula: diziMi }),
+    // Belediye ölçümü sadece ek bilgi (günlük PM10); servis sık sık askıda kaldığı için sayfayı ona bekletme.
+    getir<HavaOlcum[]>({ ...resmiIstek, enFazlaMs: 2000 }),
     getir<Tahmin>({
       kaynak: "havaDurumu",
       url:
-        `${HAVA_DURUMU_API}?latitude=${konum.enlem.toFixed(4)}&longitude=${konum.boylam.toFixed(4)}` +
+        // 2 hane ≈ 1 km: hava için yeterli; yakın konumlar aynı önbelleği paylaşır, Open-Meteo kotası daha az harcanır.
+        `${HAVA_DURUMU_API}?latitude=${konum.enlem.toFixed(2)}&longitude=${konum.boylam.toFixed(2)}` +
         `&current=temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,relative_humidity_2m` +
         `&hourly=temperature_2m,precipitation_probability,weather_code` +
         `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max` +
         `&timezone=Europe%2FIstanbul&forecast_days=7`,
-      tazeSn: 900,
+      tazeSn: 1800,
       bayatSn: 6 * 3600,
     }),
   ]);
+  // Model de yoksa elde tek kaynak belediye: o zaman süren isteği sonuna kadar bekle.
+  const resmi = model.status === "rejected" && resmiIlk.status === "rejected" ? (await Promise.allSettled([getir<HavaOlcum[]>(resmiIstek)]))[0] : resmiIlk;
   const kaynaklar: KaynakBilgi[] = [
     model.status === "fulfilled" ? bilgi("havaCanli", model.value) : hataBilgi("havaCanli", model.reason),
     resmi.status === "fulfilled" ? bilgi("hava", resmi.value) : hataBilgi("hava", resmi.reason),
@@ -546,7 +551,17 @@ async function yaklasan(q: URLSearchParams): Promise<Cevap> {
   return { arac: "duraga_yaklasan_otobusler", durak: { id: d.id, ad: d.ad, enlem: d.enlem, boylam: d.boylam, hatlar: durakHatlariListesi(d.id) }, otobusler, kaynaklar: [bilgi("otobus", r)] };
 }
 
-async function kaynaklar(): Promise<Cevap> {
+/** Sağlık kontrolü her sayfa açılışında çağrılıyor; sonucu kısa süre paylaş ki dış servislerin kotası buna gitmesin. */
+const SAGLIK_TAZE_MS = 2 * 60_000;
+let saglik: { zaman: number; cevap: Promise<Cevap> } | null = null;
+
+function kaynaklar(): Promise<Cevap> {
+  if (SIMULASYON) return kaynaklariYokla();
+  if (!saglik || Date.now() - saglik.zaman > SAGLIK_TAZE_MS) saglik = { zaman: Date.now(), cevap: kaynaklariYokla() };
+  return saglik.cevap;
+}
+
+async function kaynaklariYokla(): Promise<Cevap> {
   const liste: { kod: KaynakAdi; url: string }[] = [
     { kod: "otobus", url: `${IZMIR_API}/iztek/hatotobuskonumlari/35` },
     { kod: "metro", url: `${IZMIR_API}/metro/sefersaatleri` },
