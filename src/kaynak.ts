@@ -12,7 +12,7 @@ import { onbellek } from "./onbellek.js";
 
 export const IZMIR_API = process.env.IZMIR_API_URL ?? "https://openapi.izmir.bel.tr/api";
 export const ETKINLIK_API = process.env.ETKINLIK_API_URL ?? "https://acikveriwapi.izmir.bel.tr/KulturSanat/EtkinlikleriGetir";
-dnsIsit([new URL(IZMIR_API).hostname, new URL(ETKINLIK_API).hostname, "air-quality-api.open-meteo.com", "api.open-meteo.com"]);
+dnsIsit([new URL(IZMIR_API).hostname, new URL(ETKINLIK_API).hostname, "air-quality-api.open-meteo.com", "api.open-meteo.com", "api.met.no"]);
 // İzmir API'si ara ara bağlantıyı ~10 sn askıda bırakıyor; kısa zaman aşımı + birkaç deneme, tek uzun beklemeden iyi sonuç veriyor.
 const ZAMAN_ASIMI_MS = Number(process.env.ZAMAN_ASIMI_MS ?? 6_000);
 const DENEME_SAYISI = Number(process.env.DENEME_SAYISI ?? 3);
@@ -48,6 +48,7 @@ export const KAYNAKLAR = {
   tramvay: "İzmir tramvay sefer servisi",
   vapur: "İZDENİZ vapur sefer servisi",
   havaDurumu: "Open-Meteo hava durumu servisi",
+  havaYedek: "MET Norway hava durumu servisi",
   photon: "Photon yer arama (OpenStreetMap)",
   araba: "OSRM araç rotası (OpenStreetMap)",
 } as const;
@@ -79,6 +80,8 @@ interface Secenek {
   bayatSn?: number;
   /** Cevap bu sürede gelmezse beklemeyi bırak (bayat veri ya da hata dön). İstek arkada sürer, gelince önbelleğe yazılır. */
   enFazlaMs?: number;
+  /** Kaynak, isteği yapanın kendini tanıtmasını istiyorsa User-Agent. */
+  kimlik?: string;
   /** Cevap 200 olsa bile içerik hatalıysa hata mesajı döndürür. */
   dogrula?: (veri: unknown) => string | null;
 }
@@ -96,7 +99,7 @@ function enFazla<T>(is: Promise<T>, ms: number): Promise<T> {
 /** Kaynak "çok fazla istek" dedi; hemen tekrar denemek durumu kötüleştirir. */
 class KotaHatasi extends Error {}
 
-async function cek(url: string, kaynak: KaynakAdi, dogrula?: Secenek["dogrula"]): Promise<unknown> {
+async function cek({ url, kaynak, dogrula, kimlik }: Secenek): Promise<unknown> {
   if (SIMULE_KAPALI.has(kaynak) || SIMULE_COKUS.has(kaynak)) throw new Error("simülasyon: kaynak kapalı");
   let sonHata: Error = new Error("bilinmeyen hata");
   for (let i = 0; i < DENEME_SAYISI; i++) {
@@ -104,7 +107,7 @@ async function cek(url: string, kaynak: KaynakAdi, dogrula?: Secenek["dogrula"])
       const res = await fetch(url, {
         signal: AbortSignal.timeout(ZAMAN_ASIMI_MS),
         dispatcher,
-        headers: { accept: "application/json", "user-agent": "izmir-acik-veri-mcp" },
+        headers: { accept: "application/json", "user-agent": kimlik ?? "izmir-acik-veri-mcp" },
         redirect: "manual", // API hata durumunda error.izmir.bel.tr'ye yönlendiriyor
       });
       if (res.status === 429) throw new KotaHatasi("çok fazla istek, HTTP 429");
@@ -150,7 +153,7 @@ export async function getir<T>(s: Secenek): Promise<Sonuc<T>> {
       if (cokus && Date.now() - cokus < DEVRE_ACIK_MS) {
         throw new Error(`${Math.round((Date.now() - cokus) / 1000)} sn önce de yanıt vermedi`);
       }
-      is = cek(s.url, s.kaynak, s.dogrula)
+      is = cek(s)
         .then(
           async (veri) => {
             sonCokus.delete(s.kaynak);
@@ -183,11 +186,11 @@ export function bayatNotu(s: Sonuc<unknown>, kaynak: KaynakAdi): string {
 }
 
 /** Sağlık kontrolü: önbelleği atlayıp kaynağa tek, kısa bir istek atar. */
-export async function yokla(kaynak: KaynakAdi, url: string): Promise<{ kaynak: string; durum: "çalışıyor" | "çöktü"; sureMs: number; not?: string }> {
+export async function yokla(kaynak: KaynakAdi, url: string, kimlik?: string): Promise<{ kaynak: string; durum: "çalışıyor" | "çöktü"; sureMs: number; not?: string }> {
   const t = Date.now();
   try {
     if (SIMULE_KAPALI.has(kaynak) || SIMULE_COKUS.has(kaynak)) throw new Error("simülasyon: kaynak kapalı");
-    const res = await fetch(url, { signal: AbortSignal.timeout(6000), redirect: "manual", dispatcher });
+    const res = await fetch(url, { signal: AbortSignal.timeout(6000), redirect: "manual", dispatcher, ...(kimlik ? { headers: { "user-agent": kimlik } } : {}) });
     if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
     await res.arrayBuffer();
     return { kaynak: KAYNAKLAR[kaynak], durum: "çalışıyor", sureMs: Date.now() - t };

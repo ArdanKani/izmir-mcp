@@ -5,6 +5,7 @@ import { z } from "zod";
 import { noktaBul } from "../ag.js";
 import { diziMi, hataCevabi } from "../canli.js";
 import { ETKINLIK_API, IZMIR_API, KAYNAKLAR, bayatNotu, getir } from "../kaynak.js";
+import { havaTahmini } from "../havadurumu.js";
 import { hataMetni, izmirSaati, mesafeM, metin, sadelestir, sayi } from "../ortak.js";
 import { HAVA_ISTASYONLARI } from "../veri.js";
 
@@ -37,8 +38,8 @@ export interface Etkinlik {
 }
 export interface Tahmin {
   current: { time: string; temperature_2m: number; apparent_temperature: number; precipitation: number; weather_code: number; wind_speed_10m: number; relative_humidity_2m: number };
-  hourly: { time: string[]; temperature_2m: number[]; precipitation_probability: number[]; weather_code: number[] };
-  daily: { time: string[]; temperature_2m_max: number[]; temperature_2m_min: number[]; precipitation_probability_max: number[]; precipitation_sum: number[]; weather_code: number[]; wind_speed_10m_max: number[] };
+  hourly: { time: string[]; temperature_2m: number[]; precipitation_probability: (number | null)[]; precipitation?: number[]; weather_code: number[] };
+  daily: { time: string[]; temperature_2m_max: number[]; temperature_2m_min: number[]; precipitation_probability_max: (number | null)[]; precipitation_sum: number[]; weather_code: number[]; wind_speed_10m_max: number[] };
 }
 
 /** WMO hava kodları */
@@ -50,6 +51,7 @@ export function havaKodu(k: number): string {
   if (k >= 51 && k <= 57) return "çiseleme";
   if (k >= 61 && k <= 65) return k === 65 ? "kuvvetli yağmur" : "yağmurlu";
   if (k === 66 || k === 67) return "dondurucu yağmur";
+  if (k === 68 || k === 69) return "karla karışık yağmur";
   if (k >= 71 && k <= 77) return "kar";
   if (k >= 80 && k <= 82) return k === 82 ? "şiddetli sağanak" : "sağanak";
   if (k === 85 || k === 86) return "kar sağanağı";
@@ -156,42 +158,34 @@ export function sehirAraclari(server: McpServer) {
       const konum = yer ? noktaBul(yer) : { ad: "İzmir merkez (Konak)", enlem: 38.4189, boylam: 27.1287 };
       if (!konum) return hataMetni(`"${yer}" yeri bulunamadı. Bir semt, durak veya istasyon adı dene.`);
       try {
-        const r = await getir<Tahmin>({
-          kaynak: "havaDurumu",
-          url:
-            `https://api.open-meteo.com/v1/forecast?latitude=${konum.enlem.toFixed(2)}&longitude=${konum.boylam.toFixed(2)}` +
-            `&current=temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,relative_humidity_2m` +
-            `&hourly=temperature_2m,precipitation_probability,weather_code` +
-            `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max` +
-            `&timezone=Europe%2FIstanbul&forecast_days=7`,
-          tazeSn: 1800,
-          bayatSn: 6 * 3600,
-        });
+        const r = await havaTahmini(konum.enlem, konum.boylam);
         const v = r.veri;
         const c = v.current;
         const simdiSaat = c.time.slice(0, 13);
         const i0 = Math.max(0, v.hourly.time.findIndex((t) => t.startsWith(simdiSaat)));
         const saatlik = v.hourly.time
           .slice(i0 + 1, i0 + 13)
-          .map((t, k) => ({ saat: t.slice(11, 16), olasilik: v.hourly.precipitation_probability[i0 + 1 + k], kod: v.hourly.weather_code[i0 + 1 + k], derece: v.hourly.temperature_2m[i0 + 1 + k] }));
-        const yagisli = saatlik.filter((s) => s.olasilik >= 40);
+          .map((t, k) => ({ saat: t.slice(11, 16), olasilik: v.hourly.precipitation_probability[i0 + 1 + k], mm: v.hourly.precipitation?.[i0 + 1 + k] ?? 0, kod: v.hourly.weather_code[i0 + 1 + k], derece: v.hourly.temperature_2m[i0 + 1 + k] }));
+        // Yedek kaynak ihtimal vermez, beklenen miktarı verir
+        const ihtimalVar = saatlik.some((s) => s.olasilik !== null);
+        const yagisli = saatlik.filter((s) => (s.olasilik !== null ? s.olasilik >= 40 : s.mm >= 0.2));
         const satirlar = [
           `📍 ${konum.ad} — şu an (${c.time.slice(11, 16)}): ${c.temperature_2m}°C (hissedilen ${c.apparent_temperature}°C), ${havaKodu(c.weather_code)}, ` +
             `rüzgâr ${c.wind_speed_10m} km/sa, nem %${c.relative_humidity_2m}${c.precipitation > 0 ? `, yağış ${c.precipitation} mm` : ""}`,
           yagisli.length
-            ? `☔ Önümüzdeki 12 saatte yağış olasılığı yüksek saatler: ${yagisli.map((s) => `${s.saat} (%${s.olasilik})`).join(", ")}`
-            : `☀️ Önümüzdeki 12 saatte yağış beklenmiyor (en yüksek olasılık %${Math.max(0, ...saatlik.map((s) => s.olasilik))}).`,
+            ? `☔ Önümüzdeki 12 saatte yağış ${ihtimalVar ? "olasılığı yüksek" : "beklenen"} saatler: ${yagisli.map((s) => `${s.saat} (${s.olasilik !== null ? `%${s.olasilik}` : `${s.mm} mm`})`).join(", ")}`
+            : `☀️ Önümüzdeki 12 saatte yağış beklenmiyor${ihtimalVar ? ` (en yüksek olasılık %${Math.max(0, ...saatlik.map((s) => s.olasilik ?? 0))})` : ""}.`,
           `\n📅 ${gun} günlük tahmin:`,
           ...v.daily.time.slice(0, gun).map((t, k) => {
             const g = GUNLER[new Date(t + "T12:00:00").getDay()];
             return (
               `• ${t.slice(8, 10)}.${t.slice(5, 7)} ${g}: ${havaKodu(v.daily.weather_code[k])}, ${v.daily.temperature_2m_min[k]}–${v.daily.temperature_2m_max[k]}°C, ` +
-              `yağış olasılığı %${v.daily.precipitation_probability_max[k]}${v.daily.precipitation_sum[k] > 0 ? ` (${v.daily.precipitation_sum[k]} mm)` : ""}, rüzgâr en fazla ${v.daily.wind_speed_10m_max[k]} km/sa`
+              `${v.daily.precipitation_probability_max[k] !== null ? `yağış olasılığı %${v.daily.precipitation_probability_max[k]}${v.daily.precipitation_sum[k] > 0 ? ` (${v.daily.precipitation_sum[k]} mm)` : ""}` : `beklenen yağış ${v.daily.precipitation_sum[k]} mm`}, rüzgâr en fazla ${v.daily.wind_speed_10m_max[k]} km/sa`
             );
           }),
         ];
         if (Math.max(...v.daily.wind_speed_10m_max.slice(0, 2)) >= 50) satirlar.push(`\n⚠️ Kuvvetli rüzgâr bekleniyor; vapur seferlerinde iptal olabilir, toplu_tasima_seferleri ile kontrol et.`);
-        return metin(satirlar.join("\n") + bayatNotu(r, "havaDurumu"));
+        return metin(satirlar.join("\n") + (r.kaynak === "havaYedek" ? `\nKaynak: MET Norway (Open-Meteo şu an yanıt vermiyor; yağış ihtimali yerine beklenen miktar verildi).` : "") + bayatNotu(r, r.kaynak));
       } catch (e) {
         return hataCevabi(e);
       }

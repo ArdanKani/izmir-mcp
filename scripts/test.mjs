@@ -84,7 +84,7 @@ await cagir(c, "kaynak_durumu", {});
 await c.close();
 
 console.log("\n===== (c) Kaynak çökünce (SIMULE_KAPALI=eczane,hava,otobus,etkinlik,vapur,havaDurumu) =====");
-const k = await baglan({ SIMULE_KAPALI: "eczane,hava,otobus,etkinlik,vapur,havaDurumu" });
+const k = await baglan({ SIMULE_KAPALI: "eczane,hava,otobus,etkinlik,vapur,havaDurumu,havaYedek" });
 await cagir(k, "nobetci_eczaneler", { yer: "Bornova" }, { hata: true, icerir: ["yanıt vermiyor"] });
 await cagir(k, "kultur_sanat_etkinlikleri", {}, { hata: true, icerir: ["yanıt vermiyor"] });
 await cagir(k, "hava_durumu", {}, { hata: true, icerir: ["yanıt vermiyor"] });
@@ -93,6 +93,11 @@ await cagir(k, "ulasim_rota", { nereden: "Karşıyaka İskele", nereye: "Konak" 
 await cagir(k, "ulasim_bilgisi_ara", { soru: "aktarma ücretsiz mi" }, { hata: false, icerir: ["90 Dakika"] });
 await cagir(k, "kaynak_durumu", {}, { icerir: ["❌"] });
 await k.close();
+
+console.log("\n===== (d) Open-Meteo çökünce yedek hava kaynağı (SIMULE_KAPALI=havaDurumu) =====");
+const y = await baglan({ SIMULE_KAPALI: "havaDurumu" });
+await cagir(y, "hava_durumu", { yer: "Bornova", gun: 7 }, { hata: false, icerir: ["°C", "MET Norway", "beklenen yağış"] });
+await y.close();
 
 console.log(hata ? `\n${hata} test başarısız` : "\nTüm testler geçti");
 process.exit(hata ? 1 : 0);

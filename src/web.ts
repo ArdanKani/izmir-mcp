@@ -34,6 +34,7 @@ import { ETKINLIK_API, IZMIR_API, KAYNAKLAR, KaynakHatasi, SIMULE_COKUS, SIMULE_
 import { onbellek } from "./onbellek.js";
 import { PHOTON_API, yerAra } from "./yerara.js";
 import { aqiYorum, duzMetin, havaKodu, tarihYaz, type Eczane, type Etkinlik, type HavaOlcum, type Tahmin } from "./araclar/sehir.js";
+import { HAVA_DURUMU_API, HAVA_YEDEK_API, HAVA_YEDEK_KIMLIK, havaTahmini } from "./havadurumu.js";
 import { izmirSaati, mesafeM, sadelestir, sayi } from "./ortak.js";
 import { DURAKLAR, GTFS_TARIHI, HATLAR, HAVA_ISTASYONLARI, durak, durakAra, durakHatlariListesi, yakinDuraklar } from "./veri.js";
 
@@ -46,7 +47,6 @@ const PORT = Number(process.env.PORT ?? 8080);
 const HOST = process.env.HOST ?? (process.env.PORT ? "0.0.0.0" : "127.0.0.1"); // barındırmada dışarıya açık, yerelde sadece bu bilgisayar
 const SIMULASYON = process.env.WEB_SIMULASYON === "1";
 const HAVA_KALITE_API = process.env.HAVA_KALITE_API_URL ?? "https://air-quality-api.open-meteo.com/v1/air-quality";
-const HAVA_DURUMU_API = process.env.HAVA_DURUMU_API_URL ?? "https://api.open-meteo.com/v1/forecast";
 const DURAK_BASI_DK = 2; // ulasim.ts ile aynı tahmin: durak başına ~2 dk
 const KONAK = { ad: "İzmir merkez (Konak)", enlem: 38.4189, boylam: 27.1287 };
 // Araç rotası: OSRM (OpenStreetMap yol ağı). Genel demo sunucusu anahtarsız ama "makul kullanım" şartlı; çok kullanıcıda kendi OSRM'ni kur.
@@ -213,10 +213,13 @@ type HavaNokta = { current: { time: string; european_aqi: number | null; pm2_5: 
 
 function havaOnerisi(aqi: number | null, t: Tahmin | null): { seviye: "iyi" | "orta" | "kotu"; baslik: string; metin: string } | null {
   if (aqi === null) return null;
-  const yagis = t ? Math.max(0, ...t.hourly.precipitation_probability.slice(0, 6)) : 0;
+  const i0 = t ? Math.max(0, t.hourly.time.findIndex((z) => z.slice(0, 13) === t.current.time.slice(0, 13))) : 0;
+  const yagis = t ? Math.max(0, ...t.hourly.precipitation_probability.slice(i0, i0 + 6).map((o) => o ?? 0)) : 0;
+  const yagisMm = t?.hourly.precipitation?.slice(i0, i0 + 6).reduce((a, b) => a + b, 0) ?? 0;
   const derece = t?.current.temperature_2m;
   const nedenler: string[] = [];
   if (yagis >= 50) nedenler.push(`önümüzdeki saatlerde yağış ihtimali %${yagis}`);
+  if (yagisMm >= 1) nedenler.push("önümüzdeki saatlerde yağış bekleniyor");
   if (derece !== undefined && derece >= 32) nedenler.push(`hava sıcak (${derece}°C)`);
   if (derece !== undefined && derece <= 3) nedenler.push(`hava soğuk (${derece}°C)`);
   if (aqi <= 40) {
@@ -242,25 +245,14 @@ async function hava(q: URLSearchParams): Promise<Cevap> {
     }),
     // Belediye ölçümü sadece ek bilgi (günlük PM10); servis sık sık askıda kaldığı için sayfayı ona bekletme.
     getir<HavaOlcum[]>({ ...resmiIstek, enFazlaMs: 2000 }),
-    getir<Tahmin>({
-      kaynak: "havaDurumu",
-      url:
-        // 2 hane ≈ 1 km: hava için yeterli; yakın konumlar aynı önbelleği paylaşır, Open-Meteo kotası daha az harcanır.
-        `${HAVA_DURUMU_API}?latitude=${konum.enlem.toFixed(2)}&longitude=${konum.boylam.toFixed(2)}` +
-        `&current=temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,relative_humidity_2m` +
-        `&hourly=temperature_2m,precipitation_probability,weather_code` +
-        `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max` +
-        `&timezone=Europe%2FIstanbul&forecast_days=7`,
-      tazeSn: 1800,
-      bayatSn: 6 * 3600,
-    }),
+    havaTahmini(konum.enlem, konum.boylam),
   ]);
   // Model de yoksa elde tek kaynak belediye: o zaman süren isteği sonuna kadar bekle.
   const resmi = model.status === "rejected" && resmiIlk.status === "rejected" ? (await Promise.allSettled([getir<HavaOlcum[]>(resmiIstek)]))[0] : resmiIlk;
   const kaynaklar: KaynakBilgi[] = [
     model.status === "fulfilled" ? bilgi("havaCanli", model.value) : hataBilgi("havaCanli", model.reason),
     resmi.status === "fulfilled" ? bilgi("hava", resmi.value) : hataBilgi("hava", resmi.reason),
-    durumu.status === "fulfilled" ? bilgi("havaDurumu", durumu.value) : hataBilgi("havaDurumu", durumu.reason),
+    durumu.status === "fulfilled" ? bilgi(durumu.value.kaynak, durumu.value) : hataBilgi("havaDurumu", durumu.reason),
   ];
   if (model.status === "rejected" && resmi.status === "rejected") {
     throw model.reason instanceof KaynakHatasi ? model.reason : new Hata(503, "Hava kalitesi kaynaklarının ikisi de şu an yanıt vermiyor.");
@@ -291,6 +283,8 @@ async function hava(q: URLSearchParams): Promise<Cevap> {
   });
   const yakin = [...istasyonlar].sort((a, b) => a.mesafe - b.mesafe)[0];
   const t = durumu.status === "fulfilled" ? durumu.value.veri : null;
+  const ihtimal = t?.daily.precipitation_probability_max[0] ?? null;
+  const mm = t?.daily.precipitation_sum[0] ?? 0;
   const havaDurumu = t
     ? {
         derece: t.current.temperature_2m,
@@ -301,7 +295,10 @@ async function hava(q: URLSearchParams): Promise<Cevap> {
         nem: t.current.relative_humidity_2m,
         enDusuk: t.daily.temperature_2m_min[0],
         enYuksek: t.daily.temperature_2m_max[0],
-        yagisOlasiligi: t.daily.precipitation_probability_max[0],
+        yagisOlasiligi: ihtimal, // yedek kaynakta null
+        yagisYazi: ihtimal !== null ? `yağış ihtimali %${ihtimal}` : mm >= 0.2 ? `beklenen yağış ${mm} mm` : "yağış beklenmiyor",
+        yagisVar: ihtimal !== null ? ihtimal >= 50 : mm >= 1,
+        yedek: durumu.status === "fulfilled" && durumu.value.kaynak === "havaYedek",
       }
     : null;
   return {
@@ -562,7 +559,7 @@ function kaynaklar(): Promise<Cevap> {
 }
 
 async function kaynaklariYokla(): Promise<Cevap> {
-  const liste: { kod: KaynakAdi; url: string }[] = [
+  const liste: { kod: KaynakAdi; url: string; kimlik?: string }[] = [
     { kod: "otobus", url: `${IZMIR_API}/iztek/hatotobuskonumlari/35` },
     { kod: "metro", url: `${IZMIR_API}/metro/sefersaatleri` },
     { kod: "tramvay", url: `${IZMIR_API}/tramvay/seferler/1` },
@@ -572,11 +569,12 @@ async function kaynaklariYokla(): Promise<Cevap> {
     { kod: "hava", url: `${IZMIR_API}/ibb/cevre/havadegerleri/${izmirSaati().tarih}` },
     { kod: "havaCanli", url: `${HAVA_KALITE_API}?latitude=38.42&longitude=27.14&current=european_aqi` },
     { kod: "havaDurumu", url: `${HAVA_DURUMU_API}?latitude=38.42&longitude=27.14&current=temperature_2m` },
+    { kod: "havaYedek", url: `${HAVA_YEDEK_API}?lat=38.42&lon=27.13`, kimlik: HAVA_YEDEK_KIMLIK },
     { kod: "etkinlik", url: ETKINLIK_API },
     { kod: "photon", url: `${PHOTON_API}?q=konak&limit=1` },
     { kod: "araba", url: `${OSRM_API}/27.1287,38.4189;27.1440,38.4322?overview=false` },
   ];
-  const sonuc = await Promise.all(liste.map(async (k) => ({ kod: k.kod, ...(await yokla(k.kod, k.url)), simule: SIMULE_KAPALI.has(k.kod) ? "kapali" : SIMULE_COKUS.has(k.kod) ? "onbellek" : "normal" })));
+  const sonuc = await Promise.all(liste.map(async (k) => ({ kod: k.kod, ...(await yokla(k.kod, k.url, k.kimlik)), simule: SIMULE_KAPALI.has(k.kod) ? "kapali" : SIMULE_COKUS.has(k.kod) ? "onbellek" : "normal" })));
   return { arac: "kaynak_durumu", kaynak: sonuc, onbellek: (await onbellek()).tur, simulasyon: SIMULASYON };
 }
 

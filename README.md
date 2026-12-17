@@ -18,7 +18,7 @@ Yaşar Üniversitesi Gen AI Lab, Proje 09.
 | `duraga_yaklasan_otobusler` | Bir durağa şu an yaklaşan otobüsler | `iztek/duragayaklasanotobusler/{durak}` |
 | `otobus_konumlari` | Bir hattaki bütün otobüslerin konumu + en yakın durak | `iztek/hatotobuskonumlari/{hat}` |
 | `nobetci_eczaneler` | Bir yere en yakın nöbetçi eczaneler (adres, telefon, mesafe) | `ibb/nobetcieczaneler` |
-| `hava_durumu` | Şu anki hava, 12 saatlik yağış olasılığı, 7 güne kadar tahmin | Open-Meteo |
+| `hava_durumu` | Şu anki hava, 12 saatlik yağış olasılığı, 7 güne kadar tahmin | Open-Meteo, yanıt vermezse MET Norway |
 | `hava_kalitesi` | Resmi istasyon ölçümleri (PM10, SO2) + saatlik güncel EAQI/PM2.5/NO2/O3 | `ibb/cevre/havadegerleri` + Open-Meteo |
 | `kultur_sanat_etkinlikleri` | Belediyenin konser, tiyatro, sergi, sinema, atölye ve festivalleri | `acikveriwapi…/KulturSanat/EtkinlikleriGetir` |
 | `ulasim_bilgisi_ara` | **RAG:** ücret tarifesi, 90 dk aktarma kuralı, İzmirim Kart SSS ve ulaşım rehberinde arama; cevap kaynak bağlantısıyla | Gömülü belgeler |

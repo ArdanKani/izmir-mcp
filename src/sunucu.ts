@@ -6,6 +6,7 @@ import { AG_OZET } from "./ag.js";
 import { bilgiAraclari } from "./araclar/bilgi.js";
 import { sehirAraclari } from "./araclar/sehir.js";
 import { ulasimAraclari } from "./araclar/ulasim.js";
+import { HAVA_YEDEK_API, HAVA_YEDEK_KIMLIK } from "./havadurumu.js";
 import { ETKINLIK_API, IZMIR_API, yokla } from "./kaynak.js";
 import { onbellek } from "./onbellek.js";
 import { izmirSaati, metin } from "./ortak.js";
@@ -51,6 +52,7 @@ export function sunucuOlustur(): McpServer {
         yokla("hava", `${IZMIR_API}/ibb/cevre/havadegerleri/${izmirSaati().tarih}`),
         yokla("havaCanli", "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=38.42&longitude=27.14&current=european_aqi"),
         yokla("havaDurumu", "https://api.open-meteo.com/v1/forecast?latitude=38.42&longitude=27.14&current=temperature_2m"),
+        yokla("havaYedek", `${HAVA_YEDEK_API}?lat=38.42&lon=27.13`, HAVA_YEDEK_KIMLIK),
         yokla("etkinlik", ETKINLIK_API),
       ]);
       const ob = await onbellek();

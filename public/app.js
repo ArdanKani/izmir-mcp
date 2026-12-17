@@ -517,7 +517,7 @@ SEKMELER.hava = {
     sonucKutusu().innerHTML = `${bayatKarti(j)}${kismiHataKarti(j)}
       ${
         h
-          ? `<div class="kart ozet-kart"><div class="hava-ust"><div class="derece">${Math.round(h.derece)}°</div><div><div style="font:600 16px var(--ba);text-transform:capitalize">${esc(h.aciklama)}</div><div class="et">Hissedilen ${Math.round(h.hissedilen)}° · rüzgâr ${Math.round(h.ruzgar)} km/sa · nem %${h.nem}</div></div></div><div class="ad">Bugün ${Math.round(h.enDusuk)}° – ${Math.round(h.enYuksek)}° · yağış ihtimali %${h.yagisOlasiligi} · ${esc(j.konum.ad)}</div></div>`
+          ? `<div class="kart ozet-kart"><div class="hava-ust"><div class="derece">${Math.round(h.derece)}°</div><div><div style="font:600 16px var(--ba);text-transform:capitalize">${esc(h.aciklama)}</div><div class="et">Hissedilen ${Math.round(h.hissedilen)}° · rüzgâr ${Math.round(h.ruzgar)} km/sa · nem %${h.nem}</div></div></div><div class="ad">${h.yedek ? "Günün kalanı" : "Bugün"} ${Math.round(h.enDusuk)}° – ${Math.round(h.enYuksek)}° · ${esc(h.yagisYazi ?? `yağış ihtimali %${h.yagisOlasiligi}`)} · ${esc(j.konum.ad)}${h.yedek ? " · MET Norway" : ""}</div></div>`
           : ""
       }
       ${o ? `<div class="oneri ${o.seviye}"><h3>${esc(o.baslik)}</h3><p>${esc(o.metin)}</p></div>` : ""}
@@ -1107,21 +1107,21 @@ SEKMELER.rota = {
           `<div class="kart tikla ${i === sec ? "sec" : ""}" data-i="${i}" style="padding:10px 14px"><div class="satir"><div class="sure-buyuk">${x.toplamDk}<small>dk</small></div><div style="min-width:0"><div class="kucuk-yazi" style="font-weight:600">${ozet(x)}</div><div class="kucuk-yazi soluk">varış ~${esc(x.varis)} · ${x.aktarma ? `${x.aktarma} aktarma` : "aktarmasız"}</div></div>${i === 0 ? '<span class="bosluk"></span><span class="rozet petrol">en hızlı</span>' : ""}</div></div>`,
       )
       .join("");
-    // Varıştaki hava: ikinci veri kaynağı (Open-Meteo + İzmir BB ölçümleri)
+    // Varıştaki hava: ikinci veri kaynağı (Open-Meteo, olmazsa MET Norway + İzmir BB ölçümleri)
     let havaKart = "";
     if (hv) {
       if (hv.ok) {
         const ist = hv.istasyonlar.find((x) => x.ad === hv.yakinIstasyon) ?? hv.istasyonlar[0];
         const h = hv.havaDurumu;
-        const yagis = h?.yagisOlasiligi ?? 0;
-        const kotu = (ist?.aqi ?? 0) > 40 || yagis >= 50 || (h && (h.derece >= 32 || h.derece <= 3));
+        const yagisVar = h?.yagisVar ?? (h?.yagisOlasiligi ?? 0) >= 50;
+        const kotu = (ist?.aqi ?? 0) > 40 || yagisVar || (h && (h.derece >= 32 || h.derece <= 3));
         const tavsiye = kotu
-          ? `${yurume > 0 ? `Toplam ~${yurume} dk yürüyeceksin. ` : ""}Bu havada ${yagis >= 50 ? "yağış ihtimali yüksek" : "koşullar elverişli değil"}; mümkünse yürüme süresi kısa olan seçeneği tercih et.`
+          ? `${yurume > 0 ? `Toplam ~${yurume} dk yürüyeceksin. ` : ""}Bu havada ${yagisVar ? "yağış bekleniyor" : "koşullar elverişli değil"}; mümkünse yürüme süresi kısa olan seçeneği tercih et.`
           : yurume > 0
             ? `Toplam ~${yurume} dk yürüyeceksin; hava yürümek için uygun görünüyor.`
             : "Bu rotada yürüyüş gerekmiyor; hava durumu yola çıkmak için uygun görünüyor.";
         havaKart = `${bayatKarti(hv)}<div class="kart varis-hava"><div class="bolum-baslik">Varışta hava · ${esc(j.nereye.ad)}</div>
-          <div class="satir"><div class="aqi-yuvarlak" style="--c:${aqiRenk(ist?.aqi)}">${ist?.aqi ?? "–"}</div><div><h3>Hava kalitesi: ${esc(ist?.yorum ?? "veri yok")}</h3><div class="kucuk-yazi soluk">${esc(hv.yakinIstasyon)} istasyonu${h ? ` · ${Math.round(h.derece)}° · ${esc(h.aciklama)} · yağış ihtimali %${yagis}` : ""}</div></div></div>
+          <div class="satir"><div class="aqi-yuvarlak" style="--c:${aqiRenk(ist?.aqi)}">${ist?.aqi ?? "–"}</div><div><h3>Hava kalitesi: ${esc(ist?.yorum ?? "veri yok")}</h3><div class="kucuk-yazi soluk">${esc(hv.yakinIstasyon)} istasyonu${h ? ` · ${Math.round(h.derece)}° · ${esc(h.aciklama)} · ${esc(h.yagisYazi ?? `yağış ihtimali %${h.yagisOlasiligi ?? 0}`)}` : ""}</div></div></div>
           <div class="oneri ${kotu ? "orta" : "iyi"}" style="margin-top:10px"><h3>${kotu ? "Rotayı havaya göre seç" : "Yola çıkmak için uygun"}</h3><p>${esc(tavsiye)}</p></div></div>`;
       } else {
         havaKart = `<div class="durum"><h3>Varıştaki hava bilgisi alınamadı</h3><p>${esc(hv.kaynakAdi ? `${hv.kaynakAdi} şu an yanıt vermiyor.` : hv.hata)} Rota yine de gösteriliyor; hava hakkında tahmin yürütmüyoruz.</p></div>`;
