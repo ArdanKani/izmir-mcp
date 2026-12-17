@@ -21,8 +21,10 @@
 // Ortam değişkenleri: PORT (varsayılan 8080), HOST, WEB_SIMULASYON=1 (demoda kaynak kapatma düğmesi)
 
 import { readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DUGUMLER, dugumAdi, hatAdi, noktaBul, yakinIstasyonlar, type Nokta, type RayliTur } from "./ag.js";
@@ -598,9 +600,20 @@ const MIME: Record<string, string> = {
   ".woff2": "font/woff2",
 };
 
+// Hız: istemci gzip kabul ediyorsa (tarayıcılar ve iOS uygulaması eder) JSON ve dosyalar sıkıştırılıp gönderilir.
+const gzipIster = new WeakSet<ServerResponse>();
+
 function json(res: ServerResponse, kod: number, govde: unknown) {
-  res.writeHead(kod, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-  res.end(JSON.stringify(govde));
+  const metin = Buffer.from(JSON.stringify(govde));
+  const baslik: Record<string, string | number> = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", vary: "accept-encoding" };
+  if (metin.length > 1024 && gzipIster.has(res)) {
+    const sikisik = gzipSync(metin);
+    res.writeHead(kod, { ...baslik, "content-encoding": "gzip", "content-length": sikisik.length });
+    res.end(sikisik);
+    return;
+  }
+  res.writeHead(kod, { ...baslik, "content-length": metin.length });
+  res.end(metin);
 }
 
 // Barındırmada dış servisleri yormamak için basit hız sınırı: IP başına dakikada 120 istek.
@@ -662,7 +675,9 @@ async function api(req: IncomingMessage, res: ServerResponse, yol: string, q: UR
   }
 }
 
-async function statik(res: ServerResponse, pathname: string) {
+const DOSYA_ONBELLEK = new Map<string, { mtime: number; ham: Buffer; gz: Buffer | null; etag: string }>();
+
+async function statik(res: ServerResponse, pathname: string, istek?: IncomingMessage) {
   let yol: string;
   try {
     yol = decodeURIComponent(pathname);
@@ -677,9 +692,36 @@ async function statik(res: ServerResponse, pathname: string) {
     return;
   }
   try {
-    const dosya = await readFile(tam);
-    res.writeHead(200, { "content-type": MIME[extname(tam)] ?? "application/octet-stream", "cache-control": "no-cache" });
-    res.end(dosya);
+    const bilgi = await stat(tam);
+    let kayit = DOSYA_ONBELLEK.get(tam);
+    if (!kayit || kayit.mtime !== bilgi.mtimeMs) {
+      const dosya = await readFile(tam);
+      const metinMi = /\.(html|js|css|json|svg)$/.test(tam);
+      kayit = {
+        mtime: bilgi.mtimeMs,
+        ham: dosya,
+        gz: metinMi && dosya.length > 1024 ? gzipSync(dosya) : null,
+        etag: `"${createHash("sha1").update(dosya).digest("base64url").slice(0, 16)}"`,
+      };
+      DOSYA_ONBELLEK.set(tam, kayit);
+    }
+    const baslik: Record<string, string | number> = {
+      "content-type": MIME[extname(tam)] ?? "application/octet-stream",
+      "cache-control": "no-cache", // her seferinde sor, değişmediyse 304 dön
+      etag: kayit.etag,
+      vary: "accept-encoding",
+    };
+    if (istek?.headers["if-none-match"] === kayit.etag) {
+      res.writeHead(304, baslik).end();
+      return;
+    }
+    if (kayit.gz && gzipIster.has(res)) {
+      res.writeHead(200, { ...baslik, "content-encoding": "gzip", "content-length": kayit.gz.length });
+      res.end(kayit.gz);
+    } else {
+      res.writeHead(200, { ...baslik, "content-length": kayit.ham.length });
+      res.end(kayit.ham);
+    }
   } catch {
     res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("Bulunamadı");
   }
@@ -687,6 +729,7 @@ async function statik(res: ServerResponse, pathname: string) {
 
 const sunucu = createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://yerel");
+  if (/\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""))) gzipIster.add(res);
   if (url.pathname === "/saglik") return json(res, 200, { durum: "ok", surum: SURUM });
   if (url.pathname.startsWith("/api/")) {
     // iOS uygulaması (Capacitor) arayüzü kendi içinden açar ve API'yi bu sunucudan ister.
@@ -695,7 +738,7 @@ const sunucu = createServer((req, res) => {
     void api(req, res, url.pathname, url.searchParams);
     return;
   }
-  void statik(res, url.pathname);
+  void statik(res, url.pathname, req);
 });
 
 await onbellek();
